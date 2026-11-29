@@ -2,10 +2,11 @@
 
 import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { CheckCircle2, FileText, Printer, ShieldCheck, X } from 'lucide-react';
+import { CheckCircle2, Download, FileText, ShieldCheck, X } from 'lucide-react';
 import { Auction, Vehicle } from '@shared/contracts';
 import { useApp } from '@/context/AppContext';
 import { formatMoney } from '@/lib/i18n';
+import { downloadSimplePdf } from '@/lib/pdf';
 
 interface HandoverModalProps {
   open: boolean;
@@ -20,7 +21,56 @@ export const HandoverModal: React.FC<HandoverModalProps> = ({
   vehicle,
   onClose,
 }) => {
-  const { currency, exchangeRate } = useApp();
+  const { currency, exchangeRate, lang, pushToast } = useApp();
+
+  const handleDownloadPdf = () => {
+    if (!auction || !vehicle || !auction.sale) return;
+    const confirmedCount =
+      vehicle.inspection?.damages.filter((d) => d.confirmedByInspector !== false).length ?? 0;
+
+    downloadSimplePdf({
+      filename: `drivehub-handover-${vehicle.vin}.pdf`,
+      title: 'Official Vehicle Hand-Over Agreement (UC18)',
+      subtitle: 'B2B Wholesale Vehicle Settlement & AI Inspection Record',
+      badge: `SALE ID: ${auction.sale.id}`,
+      highlightLabel: `FINAL SETTLED AUCTION PRICE (ATOMIC SEQ #${auction.sequenceNo} - RESERVE MET)`,
+      highlightValue: formatMoney(auction.sale.finalPrice, currency, exchangeRate),
+      sections: [
+        {
+          heading: 'Parties',
+          rows: [
+            { label: 'Seller Gallery (Tenant)', value: auction.tenantName },
+            { label: 'Winning Wholesale Buyer', value: auction.sale.winningTenantName },
+            { label: 'Settled Timestamp', value: new Date(auction.sale.soldAt).toLocaleString('en-GB') },
+          ],
+        },
+        {
+          heading: 'Vehicle & AI Inspection Summary',
+          rows: [
+            { label: 'Vehicle', value: `${vehicle.year} ${vehicle.make} ${vehicle.model}` },
+            { label: 'VIN (ISO 3779)', value: vehicle.vin },
+            { label: 'Mileage', value: `${vehicle.mileageKm.toLocaleString('en-GB')} km` },
+            { label: 'AI Model Version', value: vehicle.inspection?.modelVersion ?? 'yolov8s-drivehub-v1.4' },
+            { label: 'Confirmed Exterior Damages', value: String(confirmedCount) },
+            {
+              label: 'AI Suggested Valuation',
+              value: vehicle.valuation
+                ? formatMoney(vehicle.valuation.suggestedPrice, currency, exchangeRate)
+                : '-',
+            },
+          ],
+        },
+      ],
+      footerLeft: `Audit Digest: ${auction.sale.certificateHash}`,
+      footerRight: 'TRNC Law 89/2007 Compliant Record',
+    });
+
+    pushToast(
+      lang === 'tr' ? 'PDF İndirildi' : 'PDF Downloaded',
+      `drivehub-handover-${vehicle.vin}.pdf`,
+      'success'
+    );
+  };
 
   return (
     <AnimatePresence>
@@ -48,11 +98,11 @@ export const HandoverModal: React.FC<HandoverModalProps> = ({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => window.print()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--ink-primary)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#333]"
+                  onClick={handleDownloadPdf}
+                  className="inline-flex items-center gap-1.5 rounded-[var(--r-md)] bg-[var(--brand)] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--brand-hover)]"
                 >
-                  <Printer className="h-3.5 w-3.5" />
-                  Print / Save PDF
+                  <Download className="h-3.5 w-3.5" />
+                  {lang === 'tr' ? 'PDF İndir' : 'Download PDF'}
                 </button>
                 <button
                   type="button"
@@ -150,12 +200,12 @@ export const HandoverModal: React.FC<HandoverModalProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between rounded-md bg-[var(--ink-primary)] px-5 py-4 text-white">
+              <div className="flex items-center justify-between rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] px-5 py-4">
                 <div>
                   <div className="text-[11px] uppercase tracking-wider text-[var(--ink-muted)]">
                     Final Settled Auction Price (BR-7)
                   </div>
-                  <div className="mt-0.5 text-xs text-[#c9c6be]">
+                  <div className="mt-0.5 text-xs text-[var(--ink-secondary)]">
                     Atomic Sequence #{auction.sequenceNo} · Reserve Met ✓
                   </div>
                 </div>

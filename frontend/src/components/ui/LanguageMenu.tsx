@@ -16,7 +16,7 @@ export const LanguageMenu: React.FC<{ className?: string }> = ({ className = '' 
       size="sm"
       align="end"
       icon={<Globe className="h-3.5 w-3.5" />}
-      className={`w-[118px] ${className}`}
+      className={`min-w-[118px] shrink-0 whitespace-nowrap ${className}`}
       menuClassName="w-40"
       options={LANGUAGES.map((l) => ({ value: l.value, label: l.label, text: l.label, hint: l.code }))}
     />

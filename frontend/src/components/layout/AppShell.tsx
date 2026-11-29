@@ -3,10 +3,13 @@
 import React, { useCallback, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
+  AlertCircle,
+  AlertTriangle,
   BarChart3,
   Bell,
   Car,
-  LayoutTemplate,
+  CheckCircle2,
+  Info,
   LogOut,
   Menu,
   PlusCircle,
@@ -85,10 +88,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
   const sidebarContent = (
     <div className="flex h-full flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)]">
-      <div className="flex h-14 items-center justify-between border-b border-[var(--border-subtle)] px-5">
-        <button type="button" onClick={() => setRoute('landing')} className="text-left">
-          <Wordmark sub="KKTC" />
-        </button>
+      <div className="flex h-12 items-center justify-between border-b border-[var(--border-subtle)] px-5">
+        <Wordmark sub="KKTC" />
         <button
           type="button"
           onClick={() => setMobileMenuOpen(false)}
@@ -136,20 +137,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             );
           })}
         </ul>
-
-        <div className="mx-2.5 my-4 border-t border-[var(--border-subtle)]" />
-
-        <button
-          type="button"
-          onClick={() => {
-            setRoute('landing');
-            setMobileMenuOpen(false);
-          }}
-          className="flex h-8 w-full items-center gap-2.5 rounded-[var(--r-md)] px-2.5 text-[13px] text-[var(--ink-secondary)] transition-colors duration-100 hover:bg-[var(--bg-sidebar-hover)] hover:text-[var(--ink-primary)]"
-        >
-          <LayoutTemplate className="h-4 w-4 text-[var(--ink-muted)]" />
-          <span>{t(lang, 'navLanding')}</span>
-        </button>
       </nav>
 
       {user && (
@@ -179,16 +166,19 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     </div>
   );
 
-  const toastBar: Record<string, string> = {
-    info: 'bg-[var(--info)]',
-    success: 'bg-[var(--success)]',
-    warning: 'bg-[var(--warning)]',
-    danger: 'bg-[var(--danger)]',
+  const toastMeta: Record<
+    string,
+    { icon: React.FC<{ className?: string }>; badge: string }
+  > = {
+    info: { icon: Info, badge: 'bg-[var(--info-bg)] text-[var(--info)] ring-1 ring-[var(--info-line)]' },
+    success: { icon: CheckCircle2, badge: 'bg-[var(--success-bg)] text-[var(--success)] ring-1 ring-[var(--success-line)]' },
+    warning: { icon: AlertTriangle, badge: 'bg-[var(--warning-bg)] text-[var(--warning)] ring-1 ring-[var(--warning-line)]' },
+    danger: { icon: AlertCircle, badge: 'bg-[var(--danger-bg)] text-[var(--danger)] ring-1 ring-[var(--danger-line)]' },
   };
 
   return (
-    <div className="flex min-h-dvh bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
-      <aside className="no-print hidden w-60 shrink-0 lg:block">
+    <div className="flex min-h-dvh bg-[var(--bg-canvas)] text-[var(--ink-primary)] lg:h-dvh lg:overflow-hidden">
+      <aside className="no-print hidden w-52 shrink-0 lg:block">
         <div className="sticky top-0 h-dvh">{sidebarContent}</div>
       </aside>
 
@@ -216,8 +206,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         )}
       </AnimatePresence>
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="no-print sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 sm:px-6">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="no-print sticky top-0 z-30 flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 sm:px-6">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -232,9 +222,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 <span className="truncate text-[var(--ink-muted)]">{user.tenantName}</span>
                 <span className="text-[var(--border-strong)]">/</span>
                 <span className="truncate font-medium text-[var(--ink-primary)]">
-                  {route === 'landing'
-                    ? t(lang, 'navLanding')
-                    : t(lang, NAV_ITEMS.find((n) => n.id === route)?.labelKey ?? 'navDashboard')}
+                  {t(lang, NAV_ITEMS.find((n) => n.id === route)?.labelKey ?? 'navDashboard')}
                 </span>
               </div>
             )}
@@ -311,41 +299,47 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 pb-24 sm:px-6 lg:px-8">
-          {children}
+        <main className="min-h-0 flex-1 px-4 pb-20 pt-4 sm:px-5 lg:overflow-y-auto lg:pb-14">
+          <div className="mx-auto h-full w-full max-w-[100rem]">{children}</div>
         </main>
       </div>
 
-      {/* Toasts */}
-      <div className="no-print pointer-events-none fixed right-4 top-16 z-50 flex w-80 flex-col gap-2">
-        <AnimatePresence>
-          {toasts.map((toast) => (
-            <motion.div
-              key={toast.id}
-              layout
-              initial={{ opacity: 0, y: -6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, transition: { duration: 0.12 } }}
-              transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
-              className="pointer-events-auto flex overflow-hidden rounded-[var(--r-md)] border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-md)]"
-            >
-              <span className={`w-[3px] shrink-0 ${toastBar[toast.tone]}`} />
-              <div className="flex min-w-0 flex-1 items-start justify-between gap-2 px-3 py-2.5">
-                <div className="min-w-0 text-xs">
-                  <div className="font-medium text-[var(--ink-primary)]">{toast.title}</div>
-                  {toast.detail && <div className="mt-0.5 text-[var(--ink-secondary)]">{toast.detail}</div>}
+      {/* Sonner-style Toasts (bottom-left, never overlaps top bar or Demo Director) */}
+      <div className="no-print pointer-events-none fixed bottom-5 left-5 z-50 flex w-[22rem] max-w-[calc(100vw-2.5rem)] flex-col gap-2 lg:left-[16.5rem]">
+        <AnimatePresence mode="popLayout">
+          {toasts.map((toast) => {
+            const meta = toastMeta[toast.tone] ?? toastMeta.info;
+            const Icon = meta.icon;
+            return (
+              <motion.div
+                key={toast.id}
+                layout
+                initial={{ opacity: 0, y: 12, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 6, scale: 0.97, transition: { duration: 0.14 } }}
+                transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
+                className="group pointer-events-auto flex items-start gap-3 rounded-xl border border-[var(--border-strong)] bg-[#1c1c1a]/95 px-3.5 py-3 shadow-[var(--shadow-lg)] backdrop-blur-md"
+              >
+                <span className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${meta.badge}`}>
+                  <Icon className="h-3.5 w-3.5" />
+                </span>
+                <div className="min-w-0 flex-1 text-xs leading-snug">
+                  <div className="font-semibold text-[var(--ink-primary)]">{toast.title}</div>
+                  {toast.detail && (
+                    <div className="mt-0.5 text-[var(--ink-secondary)]">{toast.detail}</div>
+                  )}
                 </div>
                 <button
                   type="button"
                   onClick={() => dismissToast(toast.id)}
-                  className="text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                  className="-mr-1 -mt-0.5 rounded-md p-1 text-[var(--ink-muted)] opacity-70 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)] group-hover:opacity-100"
                   aria-label="Dismiss notification"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
-              </div>
-            </motion.div>
-          ))}
+              </motion.div>
+            );
+          })}
         </AnimatePresence>
       </div>
     </div>

@@ -1,7 +1,7 @@
 'use client';
 
-import { ShowcaseLanding } from '@/views/ShowcaseLanding';
+import { LoginPage } from '@/views/LoginPage';
 
 export default function HomePage() {
-  return <ShowcaseLanding />;
+  return <LoginPage />;
 }

@@ -7,45 +7,56 @@
 
 @layer base {
   :root {
-    color-scheme: light;
+    color-scheme: dark;
 
     /* Surfaces */
-    --bg-canvas: #f6f5f2;
-    --bg-surface: #ffffff;
-    --bg-surface-subtle: #f1f0ec;
-    --bg-elevated: #ffffff;
-    --bg-hover: #f3f2ee;
-    --bg-sidebar: #fbfaf8;
-    --bg-sidebar-hover: #f1f0ec;
-    --bg-sidebar-active: #ffffff;
-    --scrim: rgba(26, 26, 26, 0.35);
+    --bg-canvas: #121211;
+    --bg-surface: #1a1a18;
+    --bg-surface-subtle: #242421;
+    --bg-elevated: #201f1d;
+    --bg-hover: #272724;
+    --bg-sidebar: #161615;
+    --bg-sidebar-hover: #222220;
+    --bg-sidebar-active: #242421;
+    --scrim: rgba(0, 0, 0, 0.65);
 
     /* Ink */
-    --ink-primary: #1a1a1a;
-    --ink-secondary: #55534e;
-    --ink-muted: #8a877f;
+    --ink-primary: #ecebe6;
+    --ink-secondary: #b5b2aa;
+    --ink-muted: #87847c;
 
     /* Lines */
-    --border-subtle: #e4e2dc;
-    --border-strong: #d3d0c8;
+    --border-subtle: #2d2d2a;
+    --border-strong: #3e3d38;
 
     /* Brand (single accent) */
     --brand: #e5600a;
-    --brand-hover: #c95207;
-    --brand-subtle: #fdf0e7;
+    --brand-hover: #f9771f;
+    --brand-subtle: #33210f;
     --brand-ink: #ffffff;
 
-    --navy: #1f2a37;
+    --navy: #242421;
+
+    /* Accents & lines */
+    --brand-text: #ff9a57;
+    --border-hover: #57554d;
+    --ink-disabled: #55534d;
+    --bar-muted: #55534c;
+    --success-line: #244a33;
+    --warning-line: #4c3a17;
+    --danger-line: #55261f;
+    --info-line: #243a59;
+    --brand-line: #59331a;
 
     /* Status */
-    --success: #1f7a45;
-    --success-bg: #eaf4ed;
-    --warning: #9a5b05;
-    --warning-bg: #fbf2e1;
-    --danger: #b42318;
-    --danger-bg: #fbecea;
-    --info: #1d4f91;
-    --info-bg: #eaf0f8;
+    --success: #5fc98c;
+    --success-bg: #15261c;
+    --warning: #e2ac4c;
+    --warning-bg: #2a210f;
+    --danger: #f17c70;
+    --danger-bg: #2f1816;
+    --info: #82ace8;
+    --info-bg: #151f2f;
 
     /* Radii */
     --r-sm: 4px;
@@ -55,22 +66,29 @@
     /* Only floating layers get shadows */
     --shadow-xs: none;
     --shadow-sm: none;
-    --shadow-md: 0 6px 20px -8px rgba(26, 26, 26, 0.18), 0 1px 3px rgba(26, 26, 26, 0.06);
-    --shadow-lg: 0 12px 32px -10px rgba(26, 26, 26, 0.22), 0 2px 6px rgba(26, 26, 26, 0.06);
-    --shadow-pop: 0 12px 32px -10px rgba(26, 26, 26, 0.22), 0 2px 6px rgba(26, 26, 26, 0.06);
+    --shadow-md: 0 8px 24px -8px rgba(0, 0, 0, 0.6), 0 1px 3px rgba(0, 0, 0, 0.4);
+    --shadow-lg: 0 18px 44px -12px rgba(0, 0, 0, 0.75), 0 2px 8px rgba(0, 0, 0, 0.4);
+    --shadow-pop: 0 18px 44px -12px rgba(0, 0, 0, 0.75), 0 2px 8px rgba(0, 0, 0, 0.4);
 
     --font-display: var(--font-geist), system-ui, sans-serif;
   }
 
   html {
     font-family: var(--font-sans);
+    font-size: 15px;
     background-color: var(--bg-canvas);
     color: var(--ink-primary);
     -webkit-font-smoothing: antialiased;
   }
 
+  @media (min-width: 1024px) {
+    html {
+      font-size: clamp(14px, 1.02vw, 23px);
+    }
+  }
+
   body {
-    font-size: 14px;
+    font-size: 0.875rem;
   }
 
   h1, h2, h3, .font-display {
@@ -120,7 +138,7 @@
   }
 
   ::selection {
-    background: #fbd9c2;
+    background: #6b3a17;
     color: var(--ink-primary);
   }
 }
@@ -134,35 +152,35 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #d3d0c8;
+  background: #3e3d38;
   border-radius: 999px;
   border: 2px solid transparent;
   background-clip: padding-box;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #b9b5ab;
+  background: #57554d;
   background-clip: padding-box;
 }
 
 @keyframes scan-beam {
   0% {
-    transform: translateY(-100%);
+    top: -16%;
     opacity: 0;
   }
-  15% {
+  10% {
     opacity: 1;
   }
-  85% {
+  90% {
     opacity: 1;
   }
   100% {
-    transform: translateY(420%);
+    top: 104%;
     opacity: 0;
   }
 }
 
 .animate-scan-beam {
-  animation: scan-beam 2.2s cubic-bezier(0.23, 1, 0.32, 1) infinite;
+  animation: scan-beam 2.8s cubic-bezier(0.37, 0, 0.63, 1) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -172,6 +190,41 @@
 }
 
 @media print {
+  :root {
+    color-scheme: light;
+    --bg-canvas: #f6f5f2;
+    --bg-surface: #ffffff;
+    --bg-surface-subtle: #f1f0ec;
+    --bg-elevated: #ffffff;
+    --bg-hover: #f3f2ee;
+    --bg-sidebar: #fbfaf8;
+    --bg-sidebar-hover: #f1f0ec;
+    --bg-sidebar-active: #ffffff;
+    --scrim: rgba(26, 26, 26, 0.35);
+    --ink-primary: #1a1a1a;
+    --ink-secondary: #55534e;
+    --ink-muted: #8a877f;
+    --border-subtle: #e4e2dc;
+    --border-strong: #d3d0c8;
+    --brand-hover: #c95207;
+    --brand-subtle: #fdf0e7;
+    --navy: #1f2a37;
+    --success: #1f7a45;
+    --success-bg: #eaf4ed;
+    --warning: #9a5b05;
+    --warning-bg: #fbf2e1;
+    --danger: #b42318;
+    --danger-bg: #fbecea;
+    --info: #1d4f91;
+    --info-bg: #eaf0f8;
+    --brand-text: #c95207;
+    --bar-muted: #c9c6be;
+    --success-line: #cfe5d6;
+    --warning-line: #efdcb5;
+    --danger-line: #f2cdc8;
+    --info-line: #cddbee;
+    --brand-line: #f6d3bb;
+  }
   .no-print {
     display: none !important;
   }

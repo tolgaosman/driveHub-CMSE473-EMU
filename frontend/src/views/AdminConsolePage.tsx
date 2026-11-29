@@ -59,7 +59,7 @@ export const AdminConsolePage: React.FC = () => {
   const tr = lang === 'tr';
 
   return (
-    <div className="space-y-6">
+    <div className="flex flex-col gap-3 lg:h-full">
       <PageHeader
         title={tr ? 'Yönetim ve denetim' : 'Admin & audit'}
         description={
@@ -73,39 +73,40 @@ export const AdminConsolePage: React.FC = () => {
       <Panel
         title={tr ? 'Kayıtlı galeriler' : 'Registered galleries'}
         meta={`${tenants.length} tenants`}
+        className="shrink-0"
         bodyClassName="p-0"
       >
         <div className="overflow-x-auto">
           <table className="w-full min-w-[720px] border-collapse text-left text-[13px]">
             <thead>
               <tr className="border-b border-[var(--border-subtle)] text-[11px] uppercase tracking-wide text-[var(--ink-muted)]">
-                <th className="px-5 py-2.5 font-medium">{tr ? 'Galeri' : 'Gallery'}</th>
-                <th className="px-5 py-2.5 font-medium">{tr ? 'Şehir' : 'City'}</th>
-                <th className="px-5 py-2.5 font-medium">{tr ? 'Vergi no' : 'Tax no.'}</th>
-                <th className="px-5 py-2.5 font-medium">Plan</th>
-                <th className="px-5 py-2.5 font-medium">KYC</th>
-                <th className="px-5 py-2.5 font-medium">{tr ? 'Durum' : 'Status'}</th>
-                <th className="px-5 py-2.5" />
+                <th className="px-4 py-1.5 font-medium">{tr ? 'Galeri' : 'Gallery'}</th>
+                <th className="px-4 py-1.5 font-medium">{tr ? 'Şehir' : 'City'}</th>
+                <th className="px-4 py-1.5 font-medium">{tr ? 'Vergi no' : 'Tax no.'}</th>
+                <th className="px-4 py-1.5 font-medium">Plan</th>
+                <th className="px-4 py-1.5 font-medium">KYC</th>
+                <th className="px-4 py-1.5 font-medium">{tr ? 'Durum' : 'Status'}</th>
+                <th className="px-4 py-1.5" />
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-subtle)]">
               {tenants.map((t) => (
                 <tr key={t.id}>
-                  <td className="px-5 py-3 font-medium">{t.name}</td>
-                  <td className="px-5 py-3 text-[var(--ink-secondary)]">{t.city}</td>
-                  <td className="px-5 py-3 font-mono-num text-xs text-[var(--ink-secondary)]">{t.taxNo}</td>
-                  <td className="px-5 py-3 text-xs text-[var(--ink-secondary)]">{t.plan}</td>
-                  <td className="px-5 py-3">
+                  <td className="px-4 py-1.5 font-medium">{t.name}</td>
+                  <td className="px-4 py-1.5 text-[var(--ink-secondary)]">{t.city}</td>
+                  <td className="px-4 py-1.5 font-mono-num text-xs text-[var(--ink-secondary)]">{t.taxNo}</td>
+                  <td className="px-4 py-1.5 text-xs text-[var(--ink-secondary)]">{t.plan}</td>
+                  <td className="px-4 py-1.5">
                     <Badge tone={t.verifiedDealer ? 'success' : 'warning'}>
                       {t.verifiedDealer ? (tr ? 'Doğrulandı' : 'Verified') : tr ? 'Bekliyor' : 'Pending'}
                     </Badge>
                   </td>
-                  <td className="px-5 py-3">
+                  <td className="px-4 py-1.5">
                     <Badge tone={t.isActive ? 'success' : 'danger'} dot>
                       {t.isActive ? (tr ? 'Aktif' : 'Active') : tr ? 'Askıda' : 'Suspended'}
                     </Badge>
                   </td>
-                  <td className="px-5 py-3 text-right">
+                  <td className="px-4 py-1.5 text-right">
                     {user?.role === 'PLATFORM_ADMIN' && t.id !== 'tenant-platform' && (
                       <div className="flex justify-end gap-1.5">
                         <Button size="sm" onClick={() => toggleTenantField(t.id, 'verifiedDealer')}>
@@ -124,7 +125,7 @@ export const AdminConsolePage: React.FC = () => {
         </div>
       </Panel>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-3 lg:min-h-[12rem] lg:flex-1 lg:grid-cols-12 lg:grid-rows-[minmax(0,1fr)]">
         <Panel
           className="lg:col-span-7"
           title={tr ? 'Denetim kaydı' : 'Audit log'}
@@ -142,7 +143,7 @@ export const AdminConsolePage: React.FC = () => {
               />
             </div>
           }
-          bodyClassName="max-h-96 overflow-y-auto"
+          bodyClassName="max-h-96 min-h-0 flex-1 overflow-y-auto lg:max-h-none"
         >
           {filteredLogs.length === 0 ? (
             <p className="px-5 py-10 text-center text-xs text-[var(--ink-muted)]">
@@ -151,7 +152,7 @@ export const AdminConsolePage: React.FC = () => {
           ) : (
             <ol className="divide-y divide-[var(--border-subtle)]">
               {filteredLogs.map((log) => (
-                <li key={log.id} className="grid grid-cols-[64px_1fr] gap-3 px-5 py-3 text-xs">
+                <li key={log.id} className="grid grid-cols-[64px_1fr] gap-3 px-4 py-1.5 text-xs">
                   <time className="pt-0.5 font-mono-num text-[11px] text-[var(--ink-muted)]">
                     {new Date(log.timestamp).toLocaleTimeString('en-GB')}
                   </time>
@@ -178,9 +179,9 @@ export const AdminConsolePage: React.FC = () => {
           className="lg:col-span-5"
           title="OpenAPI 3.1"
           meta="/api/openapi.json · STD-5"
-          bodyClassName="p-0"
+          bodyClassName="flex min-h-0 flex-1 flex-col"
         >
-          <pre className="max-h-96 overflow-auto bg-[var(--bg-surface-subtle)] p-4 font-mono-num text-[11px] leading-relaxed text-[var(--ink-secondary)]">
+          <pre className="max-h-96 min-h-0 flex-1 overflow-auto lg:max-h-none bg-[var(--bg-surface-subtle)] p-4 font-mono-num text-[11px] leading-relaxed text-[var(--ink-secondary)]">
             {openApi ? JSON.stringify(openApi, null, 2) : tr ? 'Şema yükleniyor…' : 'Loading schema…'}
           </pre>
         </Panel>

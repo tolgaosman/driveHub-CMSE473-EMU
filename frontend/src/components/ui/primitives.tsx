@@ -18,13 +18,14 @@ const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
     'bg-transparent text-[var(--ink-secondary)] border border-transparent hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)]',
   danger:
     'bg-[var(--bg-surface)] text-[var(--danger)] border border-[var(--danger)]/35 hover:bg-[var(--danger-bg)]',
-  dark: 'bg-[var(--ink-primary)] text-white border border-[var(--ink-primary)] hover:bg-[#333]',
+  dark:
+    'bg-[var(--bg-surface-subtle)] text-[var(--ink-primary)] border border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:border-[var(--border-hover)]',
 };
 
 const BUTTON_SIZES: Record<ButtonSize, string> = {
   sm: 'h-7 px-2.5 text-xs gap-1.5',
-  md: 'h-9 px-3.5 text-[13px] gap-2',
-  lg: 'h-11 px-5 text-sm gap-2',
+  md: 'h-8 px-3 text-[13px] gap-1.5',
+  lg: 'h-9 px-4 text-[13px] gap-2',
 };
 
 export function buttonClass(
@@ -62,12 +63,12 @@ export const Panel: React.FC<{
   className?: string;
   bodyClassName?: string;
   children?: React.ReactNode;
-}> = ({ title, meta, actions, className = '', bodyClassName = 'p-5', children }) => (
+}> = ({ title, meta, actions, className = '', bodyClassName = 'p-4', children }) => (
   <section
-    className={`rounded-[var(--r-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] ${className}`}
+    className={`flex min-h-0 flex-col rounded-[var(--r-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] ${className}`}
   >
     {(title || actions) && (
-      <header className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-3">
+      <header className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-4 py-2">
         <div className="min-w-0">
           {title && (
             <h2 className="truncate text-sm font-semibold text-[var(--ink-primary)]">{title}</h2>
@@ -89,11 +90,11 @@ export type Tone = 'neutral' | 'brand' | 'success' | 'warning' | 'danger' | 'inf
 
 const TONES: Record<Tone, string> = {
   neutral: 'bg-[var(--bg-surface-subtle)] text-[var(--ink-secondary)] border-[var(--border-subtle)]',
-  brand: 'bg-[var(--brand-subtle)] text-[var(--brand-hover)] border-[#f6d3bb]',
-  success: 'bg-[var(--success-bg)] text-[var(--success)] border-[#cfe5d6]',
-  warning: 'bg-[var(--warning-bg)] text-[var(--warning)] border-[#efdcb5]',
-  danger: 'bg-[var(--danger-bg)] text-[var(--danger)] border-[#f2cdc8]',
-  info: 'bg-[var(--info-bg)] text-[var(--info)] border-[#cddbee]',
+  brand: 'bg-[var(--brand-subtle)] text-[var(--brand-text)] border-[var(--brand-line)]',
+  success: 'bg-[var(--success-bg)] text-[var(--success)] border-[var(--success-line)]',
+  warning: 'bg-[var(--warning-bg)] text-[var(--warning)] border-[var(--warning-line)]',
+  danger: 'bg-[var(--danger-bg)] text-[var(--danger)] border-[var(--danger-line)]',
+  info: 'bg-[var(--info-bg)] text-[var(--info)] border-[var(--info-line)]',
 };
 
 export const Badge: React.FC<{
@@ -115,7 +116,7 @@ export const Badge: React.FC<{
 /* ------------------------------------------------------------------ */
 
 export const inputClass =
-  'h-9 w-full rounded-[var(--r-md)] border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-[13px] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] transition-[border-color,box-shadow] duration-150 hover:border-[#bdb9b0] focus:border-[var(--brand)] focus:outline-none focus:ring-3 focus:ring-[var(--brand)]/15';
+  'h-8 w-full rounded-[var(--r-md)] border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-[13px] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] transition-[border-color,box-shadow] duration-150 hover:border-[var(--border-hover)] focus:border-[var(--brand)] focus:outline-none focus:ring-3 focus:ring-[var(--brand)]/15';
 
 export const Field: React.FC<{
   label: React.ReactNode;
@@ -125,11 +126,11 @@ export const Field: React.FC<{
   children: React.ReactNode;
 }> = ({ label, htmlFor, hint, className = '', children }) => (
   <div className={className}>
-    <label htmlFor={htmlFor} className="mb-1.5 block text-xs font-medium text-[var(--ink-secondary)]">
+    <label htmlFor={htmlFor} className="mb-1 block text-xs font-medium text-[var(--ink-secondary)]">
       {label}
     </label>
     {children}
-    {hint && <p className="mt-1.5 text-xs text-[var(--ink-muted)]">{hint}</p>}
+    {hint && <p className="mt-1 text-[11px] text-[var(--ink-muted)]">{hint}</p>}
   </div>
 );
 
@@ -151,7 +152,7 @@ export const Callout: React.FC<{
   } as const;
   return (
     <div
-      className={`flex items-start gap-2 rounded-[var(--r-sm)] border-l-2 px-3 py-2.5 text-xs leading-relaxed ${map[tone]} ${className}`}
+      className={`flex items-start gap-2 rounded-[var(--r-sm)] border-l-2 px-3 py-2 text-xs leading-snug ${map[tone]} ${className}`}
     >
       {icon && <span className="mt-px shrink-0">{icon}</span>}
       <div className="min-w-0">{children}</div>
@@ -169,12 +170,12 @@ export const PageHeader: React.FC<{
   eyebrow?: React.ReactNode;
   actions?: React.ReactNode;
 }> = ({ title, description, eyebrow, actions }) => (
-  <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border-subtle)] pb-5">
+  <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
     <div className="min-w-0">
       {eyebrow && <div className="eyebrow mb-1.5">{eyebrow}</div>}
-      <h1 className="text-[22px] font-semibold leading-tight text-[var(--ink-primary)]">{title}</h1>
+      <h1 className="text-lg font-semibold leading-tight text-[var(--ink-primary)]">{title}</h1>
       {description && (
-        <p className="mt-1.5 max-w-[70ch] text-[13px] text-[var(--ink-secondary)]">{description}</p>
+        <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">{description}</p>
       )}
     </div>
     {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}

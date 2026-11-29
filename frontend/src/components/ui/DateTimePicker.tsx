@@ -47,6 +47,7 @@ export const DateTimePicker: React.FC<DateTimePickerProps> = ({
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   const [open, setOpen] = useState(false);
+  const [dropUp, setDropUp] = useState(false);
   const [cursor, setCursor] = useState(() => new Date(value.getFullYear(), value.getMonth(), 1));
   const [focusDay, setFocusDay] = useState(() => startOfDay(value));
 
@@ -58,6 +59,11 @@ export const DateTimePicker: React.FC<DateTimePickerProps> = ({
 
   useEffect(() => {
     if (!open) return;
+    const rect = rootRef.current?.getBoundingClientRect();
+    if (rect) {
+      const below = window.innerHeight - rect.bottom;
+      setDropUp(below < 340 && rect.top > below);
+    }
     setCursor(new Date(value.getFullYear(), value.getMonth(), 1));
     setFocusDay(startOfDay(value));
     requestAnimationFrame(() => {
@@ -166,10 +172,10 @@ export const DateTimePicker: React.FC<DateTimePickerProps> = ({
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className={`flex h-9 w-full items-center gap-2 rounded-[var(--r-md)] border bg-[var(--bg-surface)] px-3 text-left text-[13px] font-medium text-[var(--ink-primary)] transition-[border-color,box-shadow] duration-150 ${
+        className={`flex h-8 w-full items-center gap-2 rounded-[var(--r-md)] border bg-[var(--bg-surface)] px-3 text-left text-[13px] font-medium text-[var(--ink-primary)] transition-[border-color,box-shadow] duration-150 ${
           open
             ? 'border-[var(--brand)] ring-3 ring-[var(--brand)]/15'
-            : 'border-[var(--border-strong)] hover:border-[#bdb9b0]'
+            : 'border-[var(--border-strong)] hover:border-[var(--border-hover)]'
         }`}
       >
         <CalendarDays className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />
@@ -190,7 +196,7 @@ export const DateTimePicker: React.FC<DateTimePickerProps> = ({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -4 }}
             transition={{ duration: 0.14, ease: [0.23, 1, 0.32, 1] }}
-            className="absolute left-0 top-full z-50 mt-1 flex rounded-[var(--r-lg)] border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-pop)]"
+            className={`absolute left-0 ${dropUp ? 'bottom-full mb-1' : 'top-full mt-1'} z-50 flex rounded-[var(--r-lg)] border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-pop)]`}
           >
             {/* Calendar */}
             <div className="w-[264px] p-3">
@@ -243,7 +249,7 @@ export const DateTimePicker: React.FC<DateTimePickerProps> = ({
                       aria-selected={selected}
                       aria-label={fmtDayLabel.format(d)}
                       onClick={() => selectDay(d)}
-                      className={`relative h-8 rounded-[var(--r-sm)] font-mono-num text-xs transition-colors duration-100 disabled:cursor-not-allowed disabled:text-[#cfccc4] ${
+                      className={`relative h-8 rounded-[var(--r-sm)] font-mono-num text-xs transition-colors duration-100 disabled:cursor-not-allowed disabled:text-[var(--ink-disabled)] ${
                         selected
                           ? 'bg-[var(--brand)] font-semibold text-white'
                           : outside
@@ -288,7 +294,7 @@ export const DateTimePicker: React.FC<DateTimePickerProps> = ({
                       aria-selected={selected}
                       disabled={disabled}
                       onClick={() => selectTime(h, m)}
-                      className={`block w-full rounded-[var(--r-sm)] py-1.5 text-center font-mono-num text-xs transition-colors duration-100 disabled:cursor-not-allowed disabled:text-[#c9c6be] ${
+                      className={`block w-full rounded-[var(--r-sm)] py-1.5 text-center font-mono-num text-xs transition-colors duration-100 disabled:cursor-not-allowed disabled:text-[var(--ink-disabled)] ${
                         selected
                           ? 'bg-[var(--brand)] font-semibold text-white'
                           : 'text-[var(--ink-primary)] hover:bg-[var(--bg-hover)]'

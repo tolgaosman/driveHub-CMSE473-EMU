@@ -54,6 +54,7 @@ export function Select<T extends string | number>({
   const typeahead = useRef<{ buffer: string; timer?: ReturnType<typeof setTimeout> }>({ buffer: '' });
 
   const [open, setOpen] = useState(false);
+  const [dropUp, setDropUp] = useState(false);
   const selectedIndex = options.findIndex((o) => o.value === value);
   const [activeIndex, setActiveIndex] = useState(Math.max(selectedIndex, 0));
   const selected = options[selectedIndex];
@@ -63,6 +64,12 @@ export function Select<T extends string | number>({
 
   useEffect(() => {
     if (open) {
+      const rect = rootRef.current?.getBoundingClientRect();
+      if (rect) {
+        const needed = Math.min(options.length * 32 + 12, 292);
+        const below = window.innerHeight - rect.bottom;
+        setDropUp(below < needed && rect.top > below);
+      }
       setActiveIndex(Math.max(selectedIndex, 0));
       requestAnimationFrame(() => listRef.current?.focus());
     }
@@ -136,7 +143,7 @@ export function Select<T extends string | number>({
     }
   };
 
-  const heights = size === 'sm' ? 'h-8 text-xs' : 'h-9 text-[13px]';
+  const heights = size === 'sm' ? 'h-8 text-xs' : 'h-8 text-[13px]';
 
   return (
     <div ref={rootRef} className={`relative ${className}`}>
@@ -154,7 +161,7 @@ export function Select<T extends string | number>({
         className={`flex w-full items-center gap-2 rounded-[var(--r-md)] border bg-[var(--bg-surface)] px-3 text-left font-medium text-[var(--ink-primary)] transition-[border-color,box-shadow] duration-150 disabled:opacity-50 ${heights} ${
           open
             ? 'border-[var(--brand)] ring-3 ring-[var(--brand)]/15'
-            : 'border-[var(--border-strong)] hover:border-[#bdb9b0]'
+            : 'border-[var(--border-strong)] hover:border-[var(--border-hover)]'
         }`}
       >
         {icon && <span className="shrink-0 text-[var(--ink-muted)]">{icon}</span>}
@@ -183,7 +190,7 @@ export function Select<T extends string | number>({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -4 }}
             transition={{ duration: 0.14, ease: [0.23, 1, 0.32, 1] }}
-            className={`absolute top-full z-50 mt-1 max-h-72 min-w-full overflow-auto rounded-[var(--r-md)] border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-pop)] focus:outline-none ${
+            className={`absolute ${dropUp ? 'bottom-full mb-1' : 'top-full mt-1'} z-50 max-h-72 min-w-full overflow-auto rounded-[var(--r-md)] border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-pop)] focus:outline-none ${
               align === 'end' ? 'right-0' : 'left-0'
             } ${menuClassName}`}
           >

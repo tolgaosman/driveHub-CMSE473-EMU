@@ -58,7 +58,7 @@ export const DemoDirectorDock: React.FC = () => {
 
   return (
     // flex-col + items-end keeps the toggle anchored to the right edge when the panel mounts
-    <div ref={rootRef} className="no-print fixed bottom-4 right-4 z-40 flex flex-col items-end">
+    <div ref={rootRef} className="no-print fixed bottom-3 right-3 z-40 flex flex-col items-end">
       <AnimatePresence>
         {open && (
           <motion.div
@@ -172,9 +172,9 @@ export const DemoDirectorDock: React.FC = () => {
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        className="inline-flex h-9 items-center gap-2 rounded-[var(--r-md)] border border-[var(--ink-primary)] bg-[var(--ink-primary)] px-3.5 text-[13px] font-medium text-white shadow-[var(--shadow-md)] transition-[background-color,transform] duration-150 hover:bg-[#333] active:translate-y-px"
+        className="inline-flex h-8 items-center gap-2 rounded-[var(--r-md)] border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 text-[13px] font-medium text-[var(--ink-primary)] shadow-[var(--shadow-md)] transition-[background-color,transform] duration-150 hover:bg-[var(--bg-hover)] active:translate-y-px"
       >
-        <SlidersHorizontal className="h-3.5 w-3.5 text-[#f59a5c]" />
+        <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--brand)]" />
         <span>{t(lang, 'demoDirector')}</span>
         <ChevronUp className={`h-3.5 w-3.5 transition-transform duration-150 ${open ? 'rotate-180' : ''}`} />
       </button>

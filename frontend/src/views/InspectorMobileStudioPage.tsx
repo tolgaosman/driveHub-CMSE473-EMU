@@ -203,14 +203,14 @@ export const InspectorMobileStudioPage: React.FC = () => {
   const progressPct = Math.min(100, Math.round((uploadedMb / totalMb) * 100));
 
   return (
-    <div className="space-y-6">
+    <div className="flex flex-col gap-3 lg:h-full">
       {/* Header + Network Simulator Toggle */}
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border-subtle)] pb-5">
+      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
         <div>
-          <h1 className="text-[22px] font-semibold leading-tight text-[var(--ink-primary)]">
+          <h1 className="text-lg font-semibold leading-tight text-[var(--ink-primary)]">
             {lang === 'tr' ? 'Saha ekspertizi' : 'Field inspection'}
           </h1>
-          <p className="mt-1.5 max-w-[70ch] text-[13px] text-[var(--ink-secondary)]">
+          <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
             {lang === 'tr'
               ? 'Eksperin telefonundaki 3 adımlı akış: VIN okutma, çevrimdışı devam eden 8 açı yükleme ve hasar onayı.'
               : 'The inspector’s 3-step phone flow: VIN scan, 8-angle upload that resumes offline, and damage review.'}
@@ -260,12 +260,12 @@ export const InspectorMobileStudioPage: React.FC = () => {
       </div>
 
       {/* Main Split: Interactive Phone Frame + Live Pipeline Telemetry */}
-      <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-3 lg:min-h-0 lg:flex-1 lg:grid-cols-12 lg:grid-rows-[minmax(0,1fr)]">
         {/* Realistic Mobile Device Frame (Upgraded m1 & m2) */}
-        <div className="flex justify-center lg:col-span-5">
-          <div className="w-full max-w-[390px] overflow-hidden rounded-[40px] border-[8px] border-[#1a1a1a] bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
+        <div className="flex justify-center lg:col-span-4 lg:min-h-0">
+          <div className="flex w-full max-w-[330px] flex-col overflow-hidden rounded-[28px] border-[6px] lg:h-full lg:max-h-[680px] lg:min-h-[26rem] border-[#000] ring-1 ring-[var(--border-strong)] bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
             {/* Phone Status Bar */}
-            <div className="flex items-center justify-between bg-[var(--bg-surface)] px-6 py-2.5 text-[11px] font-semibold text-[var(--ink-primary)]">
+            <div className="flex items-center justify-between bg-[var(--bg-surface)] px-5 py-1 text-[11px] font-semibold text-[var(--ink-primary)]">
               <span className="font-mono-num">09:41</span>
               <span className="flex items-center gap-1.5 font-mono-num">
                 {netMode === 'OFFLINE' ? (
@@ -279,10 +279,10 @@ export const InspectorMobileStudioPage: React.FC = () => {
             </div>
 
             {/* Mobile App Bar */}
-            <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-5 pb-4 pt-1">
+            <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 pb-2 pt-0.5">
               <div className="flex items-center justify-between">
                 <div>
-                  <div className="text-base font-semibold">
+                  <div className="text-sm font-semibold">
                     {step === 1
                       ? 'New Inspection'
                       : step === 2
@@ -310,12 +310,12 @@ export const InspectorMobileStudioPage: React.FC = () => {
             </div>
 
             {/* Mobile Screen Content */}
-            <div className="min-h-[540px] space-y-3.5 p-4">
+            <div className="min-h-[24rem] space-y-2 p-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
               {step === 1 && (
                 <motion.div
                   initial={{ opacity: 0, x: -8 }}
                   animate={{ opacity: 1, x: 0 }}
-                  className="space-y-3"
+                  className="space-y-2"
                 >
                   <div>
                     <label className="text-[11px] font-semibold text-[var(--ink-muted)]">
@@ -327,7 +327,7 @@ export const InspectorMobileStudioPage: React.FC = () => {
                         maxLength={17}
                         value={vin}
                         onChange={(e) => setVin(e.target.value.toUpperCase())}
-                        className="flex-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2.5 font-mono-num text-xs font-semibold uppercase text-[var(--ink-primary)]"
+                        className="flex-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 font-mono-num text-xs font-semibold uppercase text-[var(--ink-primary)]"
                       />
                       <button
                         type="button"
@@ -358,8 +358,8 @@ export const InspectorMobileStudioPage: React.FC = () => {
                   </div>
 
                   {decoded && (
-                    <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 ">
-                      <div className="mb-2 flex items-center justify-between">
+                    <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2">
+                      <div className="mb-1 flex items-center justify-between">
                         <span className="text-xs font-semibold text-[var(--ink-primary)]">
                           Decoded Vehicle
                         </span>
@@ -368,19 +368,19 @@ export const InspectorMobileStudioPage: React.FC = () => {
                         </span>
                       </div>
                       <div className="divide-y divide-dashed divide-[var(--border-subtle)] text-xs">
-                        <div className="flex justify-between py-1.5">
+                        <div className="flex justify-between py-0.5">
                           <span className="text-[var(--ink-muted)]">Make</span>
                           <strong>{decoded.make}</strong>
                         </div>
-                        <div className="flex justify-between py-1.5">
+                        <div className="flex justify-between py-0.5">
                           <span className="text-[var(--ink-muted)]">Model</span>
                           <strong>{decoded.model}</strong>
                         </div>
-                        <div className="flex justify-between py-1.5">
+                        <div className="flex justify-between py-0.5">
                           <span className="text-[var(--ink-muted)]">Year</span>
                           <strong className="font-mono-num">{decoded.year}</strong>
                         </div>
-                        <div className="flex justify-between py-1.5">
+                        <div className="flex justify-between py-0.5">
                           <span className="text-[var(--ink-muted)]">Engine</span>
                           <strong>{decoded.engine}</strong>
                         </div>
@@ -394,7 +394,7 @@ export const InspectorMobileStudioPage: React.FC = () => {
                       type="number"
                       value={mileage}
                       onChange={(e) => setMileage(e.target.value)}
-                      className="mt-1 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 font-mono-num text-xs font-semibold text-[var(--ink-primary)]"
+                      className="mt-1 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 font-mono-num text-xs font-semibold text-[var(--ink-primary)]"
                     />
                   </div>
 
@@ -404,7 +404,7 @@ export const InspectorMobileStudioPage: React.FC = () => {
                       rows={2}
                       value={notes}
                       onChange={(e) => setNotes(e.target.value)}
-                      className="mt-1 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--ink-primary)]"
+                      className="mt-1 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--ink-primary)]"
                     />
                   </div>
 
@@ -412,7 +412,7 @@ export const InspectorMobileStudioPage: React.FC = () => {
                     type="button"
                     disabled={!decoded}
                     onClick={() => setStep(2)}
-                    className="w-full rounded-md bg-[var(--brand)] py-3 text-xs font-semibold text-white transition-transform active:translate-y-px disabled:opacity-45"
+                    className="w-full rounded-md bg-[var(--brand)] py-2 text-xs font-semibold text-white transition-transform active:translate-y-px disabled:opacity-45"
                   >
                     Continue to 8-Angle Photos →
                   </button>
@@ -423,7 +423,7 @@ export const InspectorMobileStudioPage: React.FC = () => {
                 <motion.div
                   initial={{ opacity: 0, x: 8 }}
                   animate={{ opacity: 1, x: 0 }}
-                  className="space-y-3"
+                  className="space-y-2"
                 >
                   <div className="grid grid-cols-2 gap-2">
                     {MANDATORY_ANGLES.map((ang) => {
@@ -433,7 +433,7 @@ export const InspectorMobileStudioPage: React.FC = () => {
                           key={ang.id}
                           type="button"
                           onClick={() => toggleAngle(ang.id)}
-                          className={`flex h-16 flex-col items-center justify-center rounded-md border-2 text-xs font-semibold transition-colors active:translate-y-px ${
+                          className={`flex h-11 flex-col items-center justify-center rounded-md border-2 text-xs font-semibold transition-colors active:translate-y-px ${
                             done
                               ? 'border-[var(--success)]/30 bg-[var(--success-bg)] text-[var(--success)]'
                               : 'border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] hover:border-[var(--brand)]'
@@ -493,7 +493,7 @@ export const InspectorMobileStudioPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={handleSubmitForAi}
-                      className="w-full rounded-md bg-[var(--brand)] py-3 text-xs font-semibold text-white transition-transform active:translate-y-px"
+                      className="w-full rounded-md bg-[var(--brand)] py-2 text-xs font-semibold text-white transition-transform active:translate-y-px"
                     >
                       Submit for YOLOv8 AI Analysis →
                     </button>
@@ -505,7 +505,7 @@ export const InspectorMobileStudioPage: React.FC = () => {
                 <motion.div
                   initial={{ opacity: 0, x: 8 }}
                   animate={{ opacity: 1, x: 0 }}
-                  className="space-y-3"
+                  className="space-y-2"
                 >
                   <VehicleStage
                     make={decoded?.make ?? 'Audi'}
@@ -610,7 +610,7 @@ export const InspectorMobileStudioPage: React.FC = () => {
                     type="button"
                     disabled={finalizing || analyzing}
                     onClick={handleFinalize}
-                    className="w-full rounded-md bg-[var(--brand)] py-3 text-xs font-semibold text-white transition-transform active:translate-y-px disabled:opacity-50"
+                    className="w-full rounded-md bg-[var(--brand)] py-2 text-xs font-semibold text-white transition-transform active:translate-y-px disabled:opacity-50"
                   >
                     {finalizing ? 'Finalizing & Syncing…' : 'Confirm & Finalize Report ✓'}
                   </button>
@@ -619,7 +619,7 @@ export const InspectorMobileStudioPage: React.FC = () => {
             </div>
 
             {/* Bottom Mobile Tab Bar */}
-            <div className="grid grid-cols-4 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] py-2.5 text-center text-[10px] font-semibold text-[var(--ink-muted)]">
+            <div className="grid grid-cols-4 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] py-1.5 text-center text-[10px] font-semibold text-[var(--ink-muted)]">
               <span>Home</span>
               <span>Vehicles</span>
               <span className="text-[var(--brand)]">Inspect</span>
@@ -629,9 +629,9 @@ export const InspectorMobileStudioPage: React.FC = () => {
         </div>
 
         {/* Right Side: Real-Time Engineering Pipeline Telemetry */}
-        <div className="space-y-4 lg:col-span-7">
+        <div className="space-y-3 lg:col-span-8 lg:min-h-0 lg:overflow-y-auto">
           <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-            <div className="border-b border-[var(--border-subtle)] px-5 py-3">
+            <div className="border-b border-[var(--border-subtle)] px-4 py-2">
               <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
                 {lang === 'tr' ? 'Telefondan sunucuya akış' : 'Phone-to-server pipeline'}
               </h2>
@@ -669,14 +669,14 @@ export const InspectorMobileStudioPage: React.FC = () => {
                   detail: `Plate/face blur ${plateBlur ? 'enabled' : 'disabled'} (REQ-4.7 · TRNC Law 89/2007). Human inspector confirmation required before auction (NFR-S1).`,
                 },
               ].map((row) => (
-                <li key={row.title} className="px-5 py-4">
+                <li key={row.title} className="px-4 py-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-medium text-[var(--ink-primary)]">{row.title}</span>
                     <span
                       className={`inline-flex items-center gap-1 rounded-[var(--r-sm)] border px-1.5 py-0.5 font-mono-num text-[10px] ${
                         row.ok
-                          ? 'border-[#cfe5d6] bg-[var(--success-bg)] text-[var(--success)]'
-                          : 'border-[#efdcb5] bg-[var(--warning-bg)] text-[var(--warning)]'
+                          ? 'border-[var(--success-line)] bg-[var(--success-bg)] text-[var(--success)]'
+                          : 'border-[var(--warning-line)] bg-[var(--warning-bg)] text-[var(--warning)]'
                       }`}
                     >
                       {row.ok && <CheckCircle2 className="h-3 w-3" />}
@@ -690,7 +690,7 @@ export const InspectorMobileStudioPage: React.FC = () => {
           </div>
 
           {/* Live Explainable Valuation Preview */}
-          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-[var(--ink-primary)]">
                 {lang === 'tr' ? 'Anlık değerleme' : 'Live valuation'}{' '}

@@ -1,0 +1,163 @@
+'use client';
+
+import React, { useState } from 'react';
+import { ArrowRight, Loader2 } from 'lucide-react';
+import { useApp } from '@/context/AppContext';
+import { Wordmark } from '@/components/layout/AppShell';
+import { LanguageMenu } from '@/components/ui/LanguageMenu';
+import { Field, buttonClass, inputClass } from '@/components/ui/primitives';
+
+const DEMO_ROLES = [
+  {
+    id: 'user-ayse',
+    name: 'Ayşe Kaya',
+    role: { en: 'Gallery manager', tr: 'Galeri yöneticisi' },
+    tenant: 'Lefkoşa Auto Gallery',
+  },
+  {
+    id: 'user-mehmet',
+    name: 'Mehmet Demir',
+    role: { en: 'Wholesale dealer', tr: 'Toptan alıcı' },
+    tenant: 'Girne Motors',
+  },
+  {
+    id: 'user-kemal',
+    name: 'Kemal Arslan',
+    role: { en: 'Field inspector', tr: 'Saha eksperi' },
+    tenant: 'Lefkoşa Auto Gallery',
+  },
+  {
+    id: 'user-admin',
+    name: 'Tolga O. Falay',
+    role: { en: 'Platform admin', tr: 'Platform yöneticisi' },
+    tenant: 'DriveHub Platform Ops',
+  },
+];
+
+export const LoginPage: React.FC = () => {
+  const { switchPersona, loginWithCredentials, pushToast, lang } = useApp();
+  const [email, setEmail] = useState('ayse.kaya@gallery-lefkosa.com');
+  const [password, setPassword] = useState('password123');
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
+  const [loadingRole, setLoadingRole] = useState<string | null>(null);
+  const tr = lang === 'tr';
+
+  const handleRoleLaunch = async (userId: string) => {
+    setLoadingRole(userId);
+    try {
+      await switchPersona(userId);
+    } catch (err) {
+      pushToast(tr ? 'Giriş yapılamadı' : 'Sign in failed', (err as Error).message, 'danger');
+      setLoginError((err as Error).message);
+    } finally {
+      setLoadingRole(null);
+    }
+  };
+
+  const handleManualLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError(null);
+    setSigningIn(true);
+    try {
+      await loginWithCredentials(email, password);
+    } catch (err) {
+      setLoginError((err as Error).message);
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  return (
+    <div className="flex min-h-dvh flex-col bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
+      <header className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5">
+        <Wordmark sub="KKTC" />
+        <LanguageMenu />
+      </header>
+
+      <main className="flex flex-1 items-center justify-center px-4 py-8">
+        <div className="w-full max-w-[44rem]">
+          <h1 className="text-lg font-semibold">{tr ? 'Giriş yap' : 'Sign in'}</h1>
+          <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
+            {tr
+              ? 'Kuzey Kıbrıs oto galerileri için araç ekspertiz ve ihale sistemi.'
+              : 'Vehicle inspection and dealer auctions for North Cyprus galleries.'}
+          </p>
+
+          <div className="mt-4 grid overflow-hidden rounded-[var(--r-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] md:grid-cols-2">
+            <form onSubmit={handleManualLogin} className="space-y-3 p-5">
+              <Field label={tr ? 'İş e-postası' : 'Work email'} htmlFor="login-email">
+                <input
+                  id="login-email"
+                  type="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className={inputClass}
+                  required
+                />
+              </Field>
+              <Field label={tr ? 'Parola' : 'Password'} htmlFor="login-password">
+                <input
+                  id="login-password"
+                  type="password"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className={inputClass}
+                  required
+                />
+              </Field>
+
+              {loginError && (
+                <p role="alert" className="text-xs text-[var(--danger)]">
+                  {loginError}
+                </p>
+              )}
+
+              <button type="submit" disabled={signingIn} className={buttonClass('primary', 'md', 'w-full')}>
+                {signingIn && <Loader2 className="h-4 w-4 animate-spin" />}
+                {tr ? 'Giriş yap' : 'Sign in'}
+              </button>
+              <p className="text-[11px] text-[var(--ink-muted)]">
+                {tr ? '5 hatalı denemeden sonra hesap kilitlenir.' : 'Accounts lock after 5 failed attempts.'}
+              </p>
+            </form>
+
+            <div className="border-t border-[var(--border-subtle)] p-3 md:border-l md:border-t-0">
+              <div className="eyebrow px-2 pb-1 pt-1">{tr ? 'Demo hesapları' : 'Demo accounts'}</div>
+              <ul>
+                {DEMO_ROLES.map((r) => (
+                  <li key={r.id}>
+                    <button
+                      type="button"
+                      disabled={loadingRole !== null}
+                      onClick={() => handleRoleLaunch(r.id)}
+                      className="group flex w-full items-center gap-3 rounded-[var(--r-md)] px-2 py-2 text-left transition-colors duration-100 hover:bg-[var(--bg-hover)] disabled:opacity-60"
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13px] font-medium">{r.name}</span>
+                        <span className="block truncate text-[11px] text-[var(--ink-muted)]">
+                          {r.role[lang]} · {r.tenant}
+                        </span>
+                      </span>
+                      {loadingRole === r.id ? (
+                        <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--ink-muted)]" />
+                      ) : (
+                        <ArrowRight className="h-4 w-4 shrink-0 text-[var(--ink-muted)] transition-[color,transform] duration-150 group-hover:translate-x-0.5 group-hover:text-[var(--brand)]" />
+                      )}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <footer className="shrink-0 px-5 pb-16 text-center text-[11px] text-[var(--ink-muted)] sm:pb-4">
+        EMU CMSE473 · Group 17 · Tolga Osman Falay · Davut İnanlar · Safa Burak Şenbahar · Eren Manavoğlu
+      </footer>
+    </div>
+  );
+};

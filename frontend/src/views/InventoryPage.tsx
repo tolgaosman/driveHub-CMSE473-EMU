@@ -120,7 +120,7 @@ export const InventoryPage: React.FC = () => {
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="flex flex-col gap-3 lg:h-full">
       <PageHeader
         title={tr ? 'Araç envanteri' : 'Inventory'}
         description={
@@ -143,24 +143,24 @@ export const InventoryPage: React.FC = () => {
       />
 
       {/* KPI strip */}
-      <dl className="grid grid-cols-2 overflow-hidden rounded-[var(--r-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] xl:grid-cols-4">
+      <dl className="grid shrink-0 grid-cols-2 overflow-hidden rounded-[var(--r-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] xl:grid-cols-4">
         {kpis.map((kpi, i) => (
           <div
             key={kpi.label}
-            className={`px-5 py-4 ${i % 2 === 1 ? 'border-l' : ''} ${i >= 2 ? 'border-t xl:border-t-0' : ''} ${
+            className={`px-4 py-2.5 ${i % 2 === 1 ? 'border-l' : ''} ${i >= 2 ? 'border-t xl:border-t-0' : ''} ${
               i === 2 ? 'xl:border-l' : ''
             } border-[var(--border-subtle)]`}
           >
             <dt className="text-xs text-[var(--ink-secondary)]">{kpi.label}</dt>
-            <dd className="mt-1.5 font-mono-num text-[26px] font-medium leading-none tracking-tight">{kpi.value}</dd>
-            <div className={`mt-2 text-xs ${kpi.tone}`}>{kpi.note}</div>
+            <dd className="mt-1 font-mono-num text-lg font-medium leading-none tracking-tight">{kpi.value}</dd>
+            <div className={`mt-1 text-[11px] ${kpi.tone}`}>{kpi.note}</div>
           </div>
         ))}
       </dl>
 
       {/* Table with filter toolbar */}
-      <div className="rounded-[var(--r-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-        <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] p-3">
+      <div className="flex flex-col rounded-[var(--r-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] lg:min-h-[14rem] lg:flex-1">
+        <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] p-2">
           <div className="relative min-w-[220px] flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]" />
             <input
@@ -199,17 +199,17 @@ export const InventoryPage: React.FC = () => {
           </span>
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="min-h-0 flex-1 overflow-auto">
           <table className="w-full min-w-[860px] border-collapse text-left text-[13px]">
-            <thead>
+            <thead className="sticky top-0 z-10 bg-[var(--bg-surface)] shadow-[inset_0_-1px_0_var(--border-subtle)]">
               <tr className="border-b border-[var(--border-subtle)] text-[11px] font-medium uppercase tracking-wide text-[var(--ink-muted)]">
-                <th className="px-4 py-2.5 font-medium">{tr ? 'Araç' : 'Vehicle'}</th>
-                <th className="px-4 py-2.5 font-medium">VIN</th>
-                <th className="px-4 py-2.5 text-right font-medium">{tr ? 'Yıl' : 'Year'}</th>
-                <th className="px-4 py-2.5 text-right font-medium">Km</th>
-                <th className="px-4 py-2.5 font-medium">{tr ? 'Hasar' : 'Damage'}</th>
-                <th className="px-4 py-2.5 text-right font-medium">{tr ? 'Önerilen fiyat' : 'Suggested price'}</th>
-                <th className="px-4 py-2.5 font-medium">{tr ? 'Durum' : 'Status'}</th>
+                <th className="px-4 py-2 font-medium">{tr ? 'Araç' : 'Vehicle'}</th>
+                <th className="px-4 py-2 font-medium">VIN</th>
+                <th className="px-4 py-2 text-right font-medium">{tr ? 'Yıl' : 'Year'}</th>
+                <th className="px-4 py-2 text-right font-medium">Km</th>
+                <th className="px-4 py-2 font-medium">{tr ? 'Hasar' : 'Damage'}</th>
+                <th className="px-4 py-2 text-right font-medium">{tr ? 'Önerilen fiyat' : 'Suggested price'}</th>
+                <th className="px-4 py-2 font-medium">{tr ? 'Durum' : 'Status'}</th>
                 <th className="w-10 px-4 py-2.5" />
               </tr>
             </thead>
@@ -238,7 +238,7 @@ export const InventoryPage: React.FC = () => {
                       onClick={() => setSelectedVehicle(v)}
                       className="group cursor-pointer transition-colors duration-100 hover:bg-[var(--bg-hover)]"
                     >
-                      <td className="px-4 py-3">
+                      <td className="px-4 py-1.5">
                         <div className="font-medium text-[var(--ink-primary)]">
                           {v.make} {v.model}
                         </div>
@@ -246,12 +246,12 @@ export const InventoryPage: React.FC = () => {
                           {v.bodyType} · {v.fuel} · {v.transmission}
                         </div>
                       </td>
-                      <td className="px-4 py-3 font-mono-num text-xs text-[var(--ink-secondary)]">{v.vin}</td>
-                      <td className="px-4 py-3 text-right font-mono-num text-xs text-[var(--ink-secondary)]">{v.year}</td>
-                      <td className="px-4 py-3 text-right font-mono-num text-xs text-[var(--ink-secondary)]">
+                      <td className="px-4 py-1.5 font-mono-num text-xs text-[var(--ink-secondary)]">{v.vin}</td>
+                      <td className="px-4 py-1.5 text-right font-mono-num text-xs text-[var(--ink-secondary)]">{v.year}</td>
+                      <td className="px-4 py-1.5 text-right font-mono-num text-xs text-[var(--ink-secondary)]">
                         {v.mileageKm.toLocaleString('en-GB')}
                       </td>
-                      <td className="px-4 py-3 text-xs">
+                      <td className="px-4 py-1.5 text-xs">
                         {v.status === 'ANALYZING' ? (
                           <span className="inline-flex items-center gap-1.5 text-[var(--info)]">
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -268,13 +268,13 @@ export const InventoryPage: React.FC = () => {
                           </span>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-right font-mono-num font-medium text-[var(--ink-primary)]">
+                      <td className="px-4 py-1.5 text-right font-mono-num font-medium text-[var(--ink-primary)]">
                         {price ? formatMoney(price, currency, exchangeRate) : '—'}
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="px-4 py-1.5">
                         <Badge tone={st.tone}>{st[lang]}</Badge>
                       </td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="px-4 py-1.5 text-right">
                         <ChevronRight className="h-4 w-4 text-[var(--ink-muted)] transition-[color,transform] duration-150 group-hover:translate-x-0.5 group-hover:text-[var(--ink-primary)]" />
                       </td>
                     </tr>

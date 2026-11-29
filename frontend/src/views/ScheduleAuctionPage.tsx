@@ -117,7 +117,7 @@ export const ScheduleAuctionPage: React.FC = () => {
   const money = (n: number) => formatMoney(n, currency, exchangeRate);
 
   return (
-    <div className="space-y-6">
+    <div className="flex flex-col gap-3 lg:h-full">
       <PageHeader
         title={tr ? 'İhale planla' : 'Schedule auction'}
         description={
@@ -153,8 +153,8 @@ export const ScheduleAuctionPage: React.FC = () => {
             : 'No inspected vehicles are eligible. Finish a field inspection first (BR-2).'}
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <div className="space-y-4 lg:col-span-6">
+        <div className="grid grid-cols-1 gap-3 lg:min-h-0 lg:flex-1 lg:grid-cols-12 lg:grid-rows-[minmax(0,1fr)]">
+          <div className="flex flex-col gap-3 lg:col-span-6 lg:min-h-0">
             <VehicleStage
               make={vehicle.make}
               model={vehicle.model}
@@ -163,18 +163,19 @@ export const ScheduleAuctionPage: React.FC = () => {
               accentColor={vehicle.imageAccent}
               damages={vehicle.inspection?.damages ?? []}
               compact
+              fill
             />
 
-            <Panel bodyClassName="p-0">
+            <Panel className="shrink-0" bodyClassName="p-0">
               <dl className="divide-y divide-[var(--border-subtle)] text-[13px]">
-                <div className="flex justify-between gap-4 px-5 py-3">
+                <div className="flex justify-between gap-4 px-4 py-1.5">
                   <dt className="text-[var(--ink-muted)]">{tr ? 'Araç' : 'Vehicle'}</dt>
                   <dd className="text-right font-medium">
                     {vehicle.make} {vehicle.model} {vehicle.year} ·{' '}
                     <span className="font-mono-num">{vehicle.mileageKm.toLocaleString('en-GB')} km</span>
                   </dd>
                 </div>
-                <div className="flex justify-between gap-4 px-5 py-3">
+                <div className="flex justify-between gap-4 px-4 py-1.5">
                   <dt className="text-[var(--ink-muted)]">{tr ? 'Ekspertiz' : 'Inspection'}</dt>
                   <dd className="inline-flex items-center gap-1.5 font-medium text-[var(--success)]">
                     <CheckCircle2 className="h-4 w-4" />
@@ -182,7 +183,7 @@ export const ScheduleAuctionPage: React.FC = () => {
                     {tr ? 'hasar' : 'damage(s)'}
                   </dd>
                 </div>
-                <div className="flex justify-between gap-4 px-5 py-3">
+                <div className="flex justify-between gap-4 px-4 py-1.5">
                   <dt className="text-[var(--ink-muted)]">{tr ? 'AI önerilen fiyat' : 'AI suggested price'}</dt>
                   <dd className="text-right">
                     <span className="font-mono-num font-medium">{money(aiSuggested)}</span>
@@ -193,7 +194,7 @@ export const ScheduleAuctionPage: React.FC = () => {
                     )}
                   </dd>
                 </div>
-                <div className="flex justify-between gap-4 px-5 py-3">
+                <div className="flex justify-between gap-4 px-4 py-1.5">
                   <dt className="text-[var(--ink-muted)]">{tr ? 'Model sürümü' : 'Model version'}</dt>
                   <dd className="font-mono-num text-xs">{vehicle.valuation?.modelVersion ?? 'valuation-v1.3'}</dd>
                 </div>
@@ -201,9 +202,9 @@ export const ScheduleAuctionPage: React.FC = () => {
             </Panel>
           </div>
 
-          <Panel title={tr ? 'İhale parametreleri' : 'Auction parameters'} className="lg:col-span-6">
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Panel title={tr ? 'İhale parametreleri' : 'Auction parameters'} className="self-start lg:col-span-6">
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Field label={tr ? 'Başlangıç fiyatı (£)' : 'Starting price (£)'} htmlFor="start-price">
                   <input
                     id="start-price"
@@ -230,7 +231,7 @@ export const ScheduleAuctionPage: React.FC = () => {
                 </Field>
               </div>
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Field label={tr ? 'Min. artış (£)' : 'Min. bid step (£)'} htmlFor="min-inc">
                   <input
                     id="min-inc"
@@ -310,7 +311,7 @@ export const ScheduleAuctionPage: React.FC = () => {
                 </Callout>
               )}
 
-              <div className="grid grid-cols-1 gap-2 border-t border-[var(--border-subtle)] pt-4 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-2 border-t border-[var(--border-subtle)] pt-3 sm:grid-cols-2">
                 <Button
                   disabled={submitting || reservePrice < startPrice || startInPast}
                   onClick={() => handlePublish(false)}
