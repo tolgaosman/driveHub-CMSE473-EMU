@@ -33,7 +33,6 @@ class AuthController extends Controller
 
         return response()->json([
             'accounts' => $users->map(fn (User $u) => $u->toApiArray())->values(),
-            'exchangeRateGbpToTry' => 44.2,
         ]);
     }
 

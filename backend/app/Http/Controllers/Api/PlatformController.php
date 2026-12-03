@@ -5,13 +5,19 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Auction;
 use App\Models\AuditLog;
+use App\Models\Bid;
+use App\Models\ExchangeRate;
+use App\Models\Inspection;
+use App\Models\OutboundEmail;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Services\AtomicAuctionService;
+use App\Services\BackupService;
+use App\Services\InvitationService;
+use App\Services\ReportService;
 use App\Services\JwtService;
 use App\Services\RefreshTokenService;
-use Database\Seeders\DatabaseSeeder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -20,10 +26,13 @@ use Illuminate\Support\Str;
 
 class PlatformController extends Controller
 {
-    public function __construct(private AtomicAuctionService $auctionService) {}
+    public function __construct(private AtomicAuctionService $auctionService, private ReportService $reports) {}
 
     public function health(): JsonResponse
     {
+        $latencies = Bid::orderByDesc('created_at')->limit(500)->pluck('processing_ms')
+            ->map(fn ($v) => (float) $v)->sort()->values()->all();
+
         return response()->json([
             'status' => 'ok',
             'service' => 'drivehub-laravel-gateway',
@@ -32,49 +41,102 @@ class PlatformController extends Controller
             'metrics' => [
                 'activeTenants' => Tenant::where('is_active', true)->count(),
                 'liveAuctions' => Auction::whereIn('status', ['LIVE', 'EXTENDED'])->count(),
-                'avgAiInferenceSec' => 2.8,
-                'p99BidLatencyMs' => 9.4,
+                'avgAiInferenceSec' => round((float) Inspection::avg('inference_time_sec'), 2),
+                'p99BidLatencyMs' => $this->reports->percentile($latencies, 99),
             ],
         ]);
     }
 
-    public function reportsSummary(): JsonResponse
+    /** REQ-8.2 / REQ-8.3: managers see their gallery, the platform admin sees everything */
+    public function reportsSummary(Request $request): JsonResponse
     {
-        $soldCount = Vehicle::where('status', 'SOLD')->count() + 20;
-
-        return response()->json([
-            'kpis' => [
-                'vehiclesInStock' => 58 + Vehicle::whereIn('status', ['IN_STOCK', 'INSPECTED'])->count(),
-                'awaitingReview' => 6 + Vehicle::where('status', 'AWAITING_REVIEW')->count(),
-                'liveAuctions' => Auction::whereIn('status', ['LIVE', 'EXTENDED'])->count(),
-                'scheduledAuctions' => 5,
-                'avgAiInferenceSec' => 2.8,
-                'vehiclesSoldMonth' => $soldCount,
-                'sellThroughRate' => 78,
-                'avgFinalVsAiPct' => 101.6,
-                'p99BidLatencyMs' => 9.4,
-            ],
-            'monthlyInspections' => [
-                ['month' => 'Jun', 'inspected' => 28, 'sold' => 19],
-                ['month' => 'Jul', 'inspected' => 36, 'sold' => 24],
-                ['month' => 'Aug', 'inspected' => 32, 'sold' => 22],
-                ['month' => 'Sep', 'inspected' => 44, 'sold' => 33],
-                ['month' => 'Oct', 'inspected' => 49, 'sold' => 37],
-                ['month' => 'Nov', 'inspected' => 61, 'sold' => 48],
-            ],
-            'damageBreakdown' => [
-                ['type' => 'Scratch', 'percentage' => 46, 'count' => 142],
-                ['type' => 'Dent', 'percentage' => 31, 'count' => 96],
-                ['type' => 'Bumper crack', 'percentage' => 13, 'count' => 40],
-                ['type' => 'Broken light', 'percentage' => 10, 'count' => 31],
-            ],
-            'latencyBuckets' => [
-                ['range' => '0–3 ms', 'pct' => 48],
-                ['range' => '3–6 ms', 'pct' => 34],
-                ['range' => '6–10 ms', 'pct' => 15],
-                ['range' => '10–15 ms', 'pct' => 3],
-            ],
+        $data = $request->validate([
+            'from' => ['nullable', 'date'],
+            'to' => ['nullable', 'date', 'after_or_equal:from'],
         ]);
+        /** @var User $user */
+        $user = $request->attributes->get('auth_user');
+
+        $to = isset($data['to']) ? Carbon::parse($data['to'])->endOfDay() : Carbon::now()->endOfDay();
+        $from = isset($data['from'])
+            ? Carbon::parse($data['from'])->startOfDay()
+            : $to->copy()->subMonthsNoOverflow(5)->startOfMonth();
+
+        return response()->json($this->reports->summary(
+            $user->role === 'PLATFORM_ADMIN' ? null : $user->tenant_id,
+            $from,
+            $to
+        ));
+    }
+
+    public function exchangeRate(): JsonResponse
+    {
+        return response()->json(ExchangeRate::current());
+    }
+
+    /** REQ-5.5 */
+    public function setExchangeRate(Request $request): JsonResponse
+    {
+        $data = $request->validate(['gbpToTry' => ['required', 'numeric', 'min:1', 'max:1000']]);
+        /** @var User $user */
+        $user = $request->attributes->get('auth_user');
+
+        $row = ExchangeRate::whereDate('rate_date', Carbon::today())->first() ?? new ExchangeRate(['rate_date' => Carbon::today()]);
+        $row->fill(['gbp_to_try' => $data['gbpToTry'], 'entered_by' => $user->full_name])->save();
+        AuditLog::record($user, 'EXCHANGE_RATE_SET', Carbon::today()->toDateString(), "1 GBP = {$data['gbpToTry']} TRY.");
+
+        return response()->json(ExchangeRate::current());
+    }
+
+    /** REQ-9.1: create a gallery and invite its first manager */
+    public function createTenant(Request $request, InvitationService $invitations): JsonResponse
+    {
+        $data = $request->validate([
+            'name' => ['required', 'string', 'min:3', 'max:120'],
+            'city' => ['required', 'string', 'max:80'],
+            'taxNo' => ['required', 'string', 'max:40', 'unique:tenants,tax_no'],
+            'plan' => ['required', 'in:STARTER,PRO,ENTERPRISE'],
+            'managerEmail' => ['required', 'email', 'unique:users,email'],
+        ]);
+        /** @var User $user */
+        $user = $request->attributes->get('auth_user');
+
+        $tenant = Tenant::create([
+            'id' => 'tenant-'.Str::lower(Str::random(10)),
+            'name' => $data['name'],
+            'city' => $data['city'],
+            'tax_no' => $data['taxNo'],
+            'plan' => $data['plan'],
+            'is_active' => true,
+            'verified_dealer' => false,
+        ]);
+        $invitations->invite($tenant, $data['managerEmail'], 'GALLERY_MANAGER', $user);
+        AuditLog::record($user, 'TENANT_CREATED', $tenant->name, "Created; manager invitation sent to {$data['managerEmail']}.", 'INFO', $tenant->id);
+
+        return response()->json(['tenant' => $tenant->toApiArray()], 201);
+    }
+
+    /** REQ-10.2: inspect what the platform has sent (demo mode only) */
+    public function outboundEmails(): JsonResponse
+    {
+        return response()->json([
+            'emails' => OutboundEmail::orderByDesc('created_at')->limit(50)->get()
+                ->map(fn (OutboundEmail $m) => $m->toApiArray())->values(),
+        ]);
+    }
+
+    /** NFR-S3 */
+    public function backups(BackupService $backups): JsonResponse
+    {
+        return response()->json(['backups' => $backups->list()]);
+    }
+
+    public function createBackup(Request $request, BackupService $backups): JsonResponse
+    {
+        $backup = $backups->create();
+        AuditLog::record($request->attributes->get('auth_user'), 'DATABASE_BACKUP', $backup['name'], 'Manual backup written.');
+
+        return response()->json(['backup' => $backup], 201);
     }
 
     public function adminOverview(): JsonResponse
@@ -83,7 +145,7 @@ class PlatformController extends Controller
             'tenants' => Tenant::all()->map(fn (Tenant $t) => $t->toApiArray())->values(),
             'users' => User::with('tenant')->get()->map(fn (User $u) => $u->toApiArray())->values(),
             'auditLogs' => AuditLog::orderByDesc('created_at')->limit(50)->get()->map(fn (AuditLog $l) => $l->toApiArray())->values(),
-            'exchangeRateGbpToTry' => 44.2,
+            'exchangeRate' => ExchangeRate::current(),
         ]);
     }
 
@@ -96,9 +158,17 @@ class PlatformController extends Controller
             return response()->json(['error' => 'Tenant not found'], 404);
         }
 
+        if ($tenant->id === $user->tenant_id) {
+            return response()->json(['error' => 'The platform tenant cannot be changed.'], 422);
+        }
+
         $field = $request->input('field') === 'verifiedDealer' ? 'verified_dealer' : 'is_active';
         $tenant->{$field} = ! $tenant->{$field};
         $tenant->save();
+
+        if (! $tenant->is_active) {
+            $tenant->users->each(fn (User $member) => app(RefreshTokenService::class)->revokeAllFor($member->id));
+        }
 
         AuditLog::create([
             'id' => 'aud-'.Str::lower(Str::random(8)),
@@ -132,6 +202,11 @@ class PlatformController extends Controller
                 '/api/auctions' => ['get' => ['summary' => 'List auctions (BR-5 hidden reserve)'], 'post' => ['summary' => 'Publish auction']],
                 '/api/auctions/{id}/bids' => ['post' => ['summary' => 'Atomic transactional bid placement (REQ-7.2..7.6)']],
                 '/api/reports/summary' => ['get' => ['summary' => 'Analytics KPIs, monthly trends & latency telemetry']],
+                '/api/auth/refresh' => ['post' => ['summary' => 'Rotate refresh token (REQ-1.1)']],
+                '/api/auth/forgot-password' => ['post' => ['summary' => 'E-mail a single-use reset link (REQ-1.5)']],
+                '/api/tenant/users/invite' => ['post' => ['summary' => 'Invite a gallery member (REQ-9.2)']],
+                '/api/admin/tenants' => ['post' => ['summary' => 'Create a gallery (REQ-9.1)']],
+                '/api/notifications' => ['get' => ['summary' => 'In-app notifications (REQ-10.1)']],
             ],
         ]);
     }
@@ -229,7 +304,7 @@ class PlatformController extends Controller
         $actor = $request->attributes->get('auth_user');
 
         Artisan::call('migrate:fresh', ['--force' => true]);
-        (new DatabaseSeeder())->run();
+        Artisan::call('db:seed', ['--force' => true]);
 
         // The reset wiped every session, so hand the administrator a fresh one
         $admin = User::with('tenant')->find($actor->id) ?? User::with('tenant')->findOrFail('user-admin');

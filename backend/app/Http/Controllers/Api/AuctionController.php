@@ -43,6 +43,10 @@ class AuctionController extends Controller
         $this->lifecycle->tick(); // safety net when the scheduler is not running
 
         $auctions = Auction::with(['tenant', 'vehicle.inspection.damages', 'vehicle.valuation', 'bids', 'sale'])
+            // Rooms stay listed for a week after closing; older results live in the reports
+            ->where(fn ($q) => $q->whereIn('status', ['SCHEDULED', 'LIVE', 'EXTENDED', 'PAUSED'])
+                ->orWhere('ends_at', '>=', Carbon::now()->subDays(7)))
+            ->orderByRaw("CASE WHEN status IN ('LIVE','EXTENDED','PAUSED') THEN 0 ELSE 1 END")
             ->orderByDesc('created_at')
             ->get();
 

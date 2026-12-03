@@ -1,9 +1,11 @@
 <?php
 
+use App\Http\Controllers\Api\AccountController;
 use App\Http\Controllers\Api\AuctionController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\PlatformController;
+use App\Http\Controllers\Api\TeamController;
 use App\Http\Controllers\Api\UploadController;
 use App\Http\Controllers\Api\VehicleController;
 use Illuminate\Support\Facades\Route;
@@ -17,6 +19,11 @@ Route::post('/auth/login', [AuthController::class, 'login'])->middleware('thrott
 Route::post('/auth/demo-switch', [AuthController::class, 'demoSwitch'])->middleware('demo');
 Route::post('/auth/refresh', [AuthController::class, 'refresh'])->middleware('throttle:60,1');
 Route::post('/auth/logout', [AuthController::class, 'logout']);
+Route::post('/auth/forgot-password', [AccountController::class, 'forgotPassword'])->middleware('throttle:login');
+Route::post('/auth/reset-password', [AccountController::class, 'resetPassword'])->middleware('throttle:10,1');
+Route::get('/auth/invitation', [AccountController::class, 'showInvitation'])->middleware('throttle:30,1');
+Route::post('/auth/accept-invitation', [AccountController::class, 'acceptInvitation'])->middleware('throttle:10,1');
+Route::get('/exchange-rate', [PlatformController::class, 'exchangeRate']);
 
 // Protected JWT Multi-Tenant Routes
 Route::middleware(['jwt'])->group(function () {
@@ -68,7 +75,24 @@ Route::middleware(['jwt'])->group(function () {
     Route::get('/me/notification-preferences', [NotificationController::class, 'preferences']);
     Route::put('/me/notification-preferences', [NotificationController::class, 'updatePreferences']);
 
-    Route::get('/reports/summary', [PlatformController::class, 'reportsSummary']);
+    Route::get('/reports/summary', [PlatformController::class, 'reportsSummary'])
+        ->middleware('role:GALLERY_MANAGER,PLATFORM_ADMIN');
+    Route::post('/valuations/preview', [VehicleController::class, 'previewValuation'])
+        ->middleware('role:INSPECTOR,GALLERY_MANAGER,PLATFORM_ADMIN');
+
+    Route::middleware('role:GALLERY_MANAGER')->group(function () {
+        Route::get('/tenant/users', [TeamController::class, 'index']);
+        Route::post('/tenant/users/invite', [TeamController::class, 'invite']);
+        Route::patch('/tenant/users/{id}', [TeamController::class, 'update']);
+    });
+
+    Route::middleware('role:PLATFORM_ADMIN')->group(function () {
+        Route::post('/admin/tenants', [PlatformController::class, 'createTenant']);
+        Route::post('/admin/exchange-rate', [PlatformController::class, 'setExchangeRate']);
+        Route::get('/admin/emails', [PlatformController::class, 'outboundEmails'])->middleware('demo');
+        Route::get('/admin/backups', [PlatformController::class, 'backups']);
+        Route::post('/admin/backups', [PlatformController::class, 'createBackup']);
+    });
     Route::get('/admin/overview', [PlatformController::class, 'adminOverview'])
         ->middleware('role:PLATFORM_ADMIN');
     Route::patch('/admin/tenants/{id}/toggle', [PlatformController::class, 'toggleTenant'])

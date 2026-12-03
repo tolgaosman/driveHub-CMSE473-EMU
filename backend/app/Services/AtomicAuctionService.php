@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Auction;
 use App\Models\AuditLog;
 use App\Models\Bid;
+use App\Models\MarketPrice;
 use App\Models\Sale;
 use App\Models\User;
 use App\Models\Vehicle;
@@ -249,6 +250,19 @@ class AtomicAuctionService
                         'certificate_hash' => 'SHA256-DH-'.strtoupper(Str::random(16)),
                     ]
                 );
+            }
+
+            if ($vehicle && $met) {
+                // REQ-5.4: every hammer price becomes market data for later valuations
+                MarketPrice::updateOrCreate(['auction_id' => $auction->id], [
+                    'make' => $vehicle->make,
+                    'model' => $vehicle->model,
+                    'year' => $vehicle->year,
+                    'mileage_km' => $vehicle->mileage_km,
+                    'final_price' => $auction->highest_bid,
+                    'ai_price' => $vehicle->valuation?->suggested_price,
+                    'sold_at' => Carbon::now(),
+                ]);
             }
 
             if ($vehicle) {

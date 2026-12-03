@@ -9,3 +9,4 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote');
 
 Schedule::command('auctions:tick')->everyFiveSeconds()->withoutOverlapping(1);
+Schedule::command('drivehub:backup')->dailyAt('02:00');

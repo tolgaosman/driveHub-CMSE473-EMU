@@ -55,6 +55,15 @@ class VehicleController extends Controller
         }
         if (($status = (string) $request->query('status', 'ALL')) !== 'ALL') {
             $query->where('status', $status);
+        } else {
+            $query->where('status', '!=', 'ARCHIVED');
+        }
+        // REQ-8.1: model year range
+        if ($yearFrom = (int) $request->query('yearFrom', 0)) {
+            $query->where('year', '>=', $yearFrom);
+        }
+        if ($yearTo = (int) $request->query('yearTo', 0)) {
+            $query->where('year', '<=', $yearTo);
         }
         if (($make = (string) $request->query('make', 'ALL')) !== 'ALL') {
             $query->where('make', $make);
@@ -63,6 +72,21 @@ class VehicleController extends Controller
         return response()->json([
             'vehicles' => $query->get()->map(fn (Vehicle $v) => $v->toApiArray())->values(),
         ]);
+    }
+
+    /** Same calculation that finalising an inspection will use, for the inspector's live preview */
+    public function previewValuation(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'make' => ['required', 'string'],
+            'year' => ['required', 'integer', 'min:1990', 'max:2027'],
+            'mileageKm' => ['required', 'integer', 'min:0'],
+            'damages' => ['array'],
+        ]);
+
+        return response()->json(['valuation' => $this->valuationService->calculate(
+            $data['make'], (int) $data['year'], (int) $data['mileageKm'], $data['damages'] ?? []
+        )]);
     }
 
     public function show(Request $request, string $id): JsonResponse

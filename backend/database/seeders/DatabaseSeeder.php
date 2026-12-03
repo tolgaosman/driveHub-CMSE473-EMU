@@ -212,5 +212,8 @@ class DatabaseSeeder extends Seeder
         ] as $a) {
             AuditLog::updateOrCreate(['id' => $a['id']], $a);
         }
+
+        // 7. Six months of closed history for reports and market comparables
+        $this->call(HistorySeeder::class);
     }
 }
