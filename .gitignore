@@ -28,3 +28,9 @@ Thumbs.db
 
 # Office temporary files
 ~$*
+
+# AI training: datasets, run folders, downloaded base weights
+.venv-train/
+ai-service/datasets/
+ai-service/runs/
+ai-service/yolov8n.pt

@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import io
 import json
+from contextlib import asynccontextmanager
 from typing import Any
 
 from app.vision import (
-    MODEL_VERSION,
     check_image_quality,
     decode_image_bytes,
     detect_exterior_damages,
     get_yolo_model,
+    model_version,
 )
 
 
@@ -83,7 +84,7 @@ def health_payload() -> dict[str, Any]:
     return {
         "status": "ok",
         "service": "drivehub-ai-vision",
-        "modelVersion": MODEL_VERSION,
+        "modelVersion": model_version(),
         "device": device,
         "targetInferenceSec": 4.0,
     }
@@ -94,7 +95,15 @@ try:
     from fastapi.middleware.cors import CORSMiddleware
     from pydantic import BaseModel, Field
 
+    @asynccontextmanager
+    async def lifespan(_: Any) -> Any:
+        # Load and warm the models before the first photo arrives (NFR-P2)
+        get_yolo_model()
+        model_version()
+        yield
+
     app: Any = FastAPI(
+        lifespan=lifespan,
         title="DriveHub AI Vision & Valuation Microservice",
         version="1.4.0",
         description=(

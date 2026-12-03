@@ -3,23 +3,52 @@
 Combines:
 - OpenCV image quality gate (resolution, brightness, Laplacian sharpness)
 - OpenCV privacy blurring for faces and license-plate-like regions (REQ-4.7)
-- Ultralytics YOLOv8 vehicle detection + OpenCV exterior panel defect analysis
-  to produce normalized bounding boxes, confidence scores, and annotated imagery.
+- Ultralytics YOLOv8 vehicle localisation
+- A trained damage detector when its weights are present, otherwise an OpenCV contour heuristic
 """
 
 from __future__ import annotations
 
 import base64
+import os
 import time
+from pathlib import Path
 from typing import Any
 
 import cv2
 import numpy as np
 
-MODEL_VERSION = "yolov8n-drivehub-v1.4"
+HEURISTIC_VERSION = "opencv-heuristic-v1"
+DEFAULT_DAMAGE_MODEL = Path(__file__).resolve().parent.parent / "models" / "drivehub-damage-v2.pt"
+
+# Class names used by CarDD and compatible datasets, mapped to the platform's damage types
+CLASS_TYPES = {
+    "dent": "DENT",
+    "scratch": "SCRATCH",
+    "crack": "CRACK",
+    "glass shatter": "GLASS_SHATTER",
+    "lamp broken": "BROKEN_LIGHT",
+    "tire flat": "TIRE_FLAT",
+}
+
+DEDUCTIONS_GBP = {
+    "DENT": 300,
+    "SCRATCH": 180,
+    "CRACK": 260,
+    "GLASS_SHATTER": 380,
+    "BROKEN_LIGHT": 220,
+    "TIRE_FLAT": 150,
+}
 
 _yolo_model: Any = None
 _yolo_attempted = False
+_damage_model: Any = None
+_damage_attempted = False
+
+
+def _warm_up(model: Any) -> None:
+    """The first prediction is several times slower; pay for it at load time (NFR-P2)."""
+    model.predict(np.zeros((640, 640, 3), dtype=np.uint8), verbose=False, imgsz=640)
 
 
 def get_yolo_model() -> tuple[Any, str]:
@@ -32,10 +61,126 @@ def get_yolo_model() -> tuple[Any, str]:
             from ultralytics import YOLO
 
             device = "cuda" if torch.cuda.is_available() else "cpu"
-            _yolo_model = (YOLO("yolov8n.pt"), device)
+            model = YOLO("yolov8n.pt")
+            _warm_up(model)
+            _yolo_model = (model, device)
         except Exception:
             _yolo_model = (None, "cpu")
     return _yolo_model if _yolo_model else (None, "cpu")
+
+
+def get_damage_model() -> tuple[Any, str]:
+    """Load the trained damage detector if its weights exist; returns (model, version)."""
+    global _damage_model, _damage_attempted
+    if not _damage_attempted:
+        _damage_attempted = True
+        path = Path(os.environ.get("DAMAGE_MODEL_PATH") or DEFAULT_DAMAGE_MODEL)
+        if path.is_file():
+            try:
+                from ultralytics import YOLO
+
+                model = YOLO(str(path))
+                _warm_up(model)
+                _damage_model = (model, path.stem)
+            except Exception:
+                _damage_model = None
+    return _damage_model if _damage_model else (None, HEURISTIC_VERSION)
+
+
+def model_version() -> str:
+    return get_damage_model()[1]
+
+
+def panel_for(angle: str, damage_type: str, cx: float, cy: float) -> str:
+    """Name the panel from the photo angle and the box centre (percentages of the frame)."""
+    end = "Front" if angle.startswith("front") else "Rear"
+
+    if angle in ("left", "right"):
+        # The nose points to the left of the frame in a left-side photo and to the right otherwise
+        along = cx if angle == "left" else 100.0 - cx
+        side = f"{angle} side"
+        if damage_type == "TIRE_FLAT":
+            return f"{'Front' if along < 50 else 'Rear'} wheel, {side}"
+        if damage_type == "GLASS_SHATTER":
+            return f"Side window, {side}"
+        if along < 25:
+            return f"Front fender, {side}"
+        if along < 50:
+            return f"Front door, {side}"
+        if along < 75:
+            return f"Rear door, {side}"
+        return f"Rear quarter panel, {side}"
+
+    corner = angle.split("-", 1)[1] if "-" in angle else ""
+    if not corner:
+        # Facing the front of the car, the left of the frame is the car's right-hand side
+        frame_left, frame_right = ("right", "left") if angle == "front" else ("left", "right")
+        corner = frame_left if cx < 33 else frame_right if cx > 67 else ""
+    suffix = f", {corner} side" if corner else ""
+
+    if damage_type == "TIRE_FLAT":
+        return f"{end} wheel{suffix}"
+    if damage_type == "BROKEN_LIGHT":
+        return f"{'Headlamp' if end == 'Front' else 'Tail lamp'}{suffix}"
+    if damage_type == "GLASS_SHATTER":
+        return f"{'Windscreen' if end == 'Front' else 'Rear window'}{suffix}"
+    if cy >= 62:
+        return f"{end} bumper{suffix}"
+    if cy <= 38:
+        return f"{'Bonnet' if end == 'Front' else 'Boot lid'}{suffix}"
+    return f"{end} panel{suffix}"
+
+
+def _finding(
+    number: int,
+    angle: str,
+    damage_type: str,
+    confidence: float,
+    box: tuple[float, float, float, float],
+    frame: tuple[int, int],
+) -> dict[str, Any]:
+    x1, y1, x2, y2 = box
+    width, height = frame
+    bbox = {
+        "x": round(x1 / width * 100.0, 1),
+        "y": round(y1 / height * 100.0, 1),
+        "width": round((x2 - x1) / width * 100.0, 1),
+        "height": round((y2 - y1) / height * 100.0, 1),
+    }
+    return {
+        "id": f"ai-dmg-{number}",
+        "angle": angle,
+        "panel": panel_for(
+            angle, damage_type, bbox["x"] + bbox["width"] / 2, bbox["y"] + bbox["height"] / 2
+        ),
+        "type": damage_type,
+        "confidence": round(confidence, 2),
+        "bbox": bbox,
+        "source": "AI",
+        "confirmedByInspector": None,
+        "estimatedDeductionGbp": DEDUCTIONS_GBP[damage_type],
+    }
+
+
+def _model_damages(
+    model: Any, img: np.ndarray, angle: str, confidence_threshold: float
+) -> list[dict[str, Any]]:
+    height, width = img.shape[:2]
+    found: list[dict[str, Any]] = []
+    for result in model.predict(img, verbose=False, conf=confidence_threshold, imgsz=640):
+        for box in result.boxes:
+            name = str(result.names[int(box.cls[0])]).lower().replace("_", " ").replace("-", " ")
+            damage_type = CLASS_TYPES.get(name)
+            if damage_type is None:
+                continue
+            corners = tuple(float(v) for v in box.xyxy[0].tolist())
+            found.append(
+                _finding(
+                    len(found) + 1, angle, damage_type, float(box.conf[0]), corners,
+                    (width, height),
+                )
+            )
+    return found
 
 
 def decode_image_bytes(raw: bytes) -> np.ndarray:
@@ -112,13 +257,55 @@ def apply_privacy_blur(img: np.ndarray) -> tuple[np.ndarray, int]:
     return out, blurred_regions
 
 
+def _heuristic_damages(
+    img: np.ndarray,
+    angle: str,
+    confidence_threshold: float,
+    vehicle_box: tuple[int, int, int, int],
+) -> list[dict[str, Any]]:
+    """Contour-based candidates, used until trained damage weights are installed."""
+    height, width = img.shape[:2]
+    roi_x1, roi_y1, roi_x2, roi_y2 = vehicle_box
+    roi = img[max(0, roi_y1):min(height, roi_y2), max(0, roi_x1):min(width, roi_x2)]
+    if roi.size == 0:
+        return []
+
+    gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+    edges = cv2.Canny(cv2.GaussianBlur(gray, (5, 5), 0), 75, 190)
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7))
+    closed = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, kernel)
+    contours, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+    found: list[dict[str, Any]] = []
+    roi_area = float(max(1, roi.shape[0] * roi.shape[1]))
+    for contour in sorted(contours, key=cv2.contourArea, reverse=True)[:6]:
+        ratio = cv2.contourArea(contour) / roi_area
+        if ratio < 0.008 or ratio > 0.28:
+            continue
+        x, y, w, h = cv2.boundingRect(contour)
+        damage_type = "SCRATCH" if w / float(max(1, h)) > 1.85 else "DENT"
+        confidence = min(0.96, 0.72 + min(0.22, ratio * 2.4))
+        if confidence < confidence_threshold:
+            continue
+        box = (roi_x1 + x, roi_y1 + y, roi_x1 + x + w, roi_y1 + y + h)
+        found.append(
+            _finding(len(found) + 1, angle, damage_type, confidence, box, (width, height))
+        )
+        if len(found) >= 3:
+            break
+    return found
+
+
 def detect_exterior_damages(
     img: np.ndarray,
     angle: str = "right",
     confidence_threshold: float = 0.50,
     plate_blur: bool = True,
 ) -> dict[str, Any]:
-    """Run YOLOv8 vehicle localization + OpenCV exterior defect detection."""
+    """Localise the vehicle, then find exterior damage with the model or the heuristic."""
+    # Loading happens once and is not part of a photo's inference time
+    model, device = get_yolo_model()
+    damage_model, version = get_damage_model()
     t0 = time.perf_counter()
     quality = check_image_quality(img)
     height, width = img.shape[:2]
@@ -129,7 +316,6 @@ def detect_exterior_damages(
         working, blurred_regions = apply_privacy_blur(working)
 
     # Run YOLOv8 object detection to localize the vehicle ROI (class 2=car, 5=bus, 7=truck)
-    model, device = get_yolo_model()
     roi_x1, roi_y1, roi_x2, roi_y2 = (
         int(width * 0.1),
         int(height * 0.2),
@@ -153,60 +339,13 @@ def detect_exterior_damages(
         except Exception:
             pass
 
-    # Exterior panel defect candidate localization using high-gradient contour analysis
-    roi = working[max(0, roi_y1):min(height, roi_y2), max(0, roi_x1):min(width, roi_x2)]
     damages: list[dict[str, Any]] = []
-    if roi.size > 0:
-        gray_roi = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
-        blurred = cv2.GaussianBlur(gray_roi, (5, 5), 0)
-        grad = cv2.Canny(blurred, 75, 190)
-        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7))
-        closed = cv2.morphologyEx(grad, cv2.MORPH_CLOSE, kernel)
-        contours, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        contours = sorted(contours, key=cv2.contourArea, reverse=True)
-
-        roi_area = float(max(1, roi.shape[0] * roi.shape[1]))
-        panel_names = [
-            "Front door, right side",
-            "Rear bumper",
-            "Front fender",
-            "Rear quarter panel",
-        ]
-
-        for idx, cnt in enumerate(contours[:6]):
-            area = cv2.contourArea(cnt)
-            ratio = area / roi_area
-            if ratio < 0.008 or ratio > 0.28:
-                continue
-            x, y, w, h = cv2.boundingRect(cnt)
-            aspect = w / float(max(1, h))
-            dmg_type = "SCRATCH" if aspect > 1.85 else "DENT"
-            confidence = round(min(0.96, 0.72 + min(0.22, ratio * 2.4)), 2)
-            if confidence < confidence_threshold:
-                continue
-
-            abs_x = roi_x1 + x
-            abs_y = roi_y1 + y
-            damages.append(
-                {
-                    "id": f"ai-dmg-{idx + 1}",
-                    "angle": angle,
-                    "panel": panel_names[len(damages) % len(panel_names)],
-                    "type": dmg_type,
-                    "confidence": confidence,
-                    "bbox": {
-                        "x": round((abs_x / float(width)) * 100.0, 1),
-                        "y": round((abs_y / float(height)) * 100.0, 1),
-                        "width": round((w / float(width)) * 100.0, 1),
-                        "height": round((h / float(height)) * 100.0, 1),
-                    },
-                    "source": "AI",
-                    "confirmedByInspector": None,
-                    "estimatedDeductionGbp": 300 if dmg_type == "DENT" else 180,
-                }
-            )
-            if len(damages) >= 3:
-                break
+    if damage_model is not None:
+        damages = _model_damages(damage_model, working, angle, confidence_threshold)
+    else:
+        damages = _heuristic_damages(
+            working, angle, confidence_threshold, (roi_x1, roi_y1, roi_x2, roi_y2)
+        )
 
     # Draw annotated bounding boxes on output image (REQ-4.4)
     annotated = working.copy()
@@ -215,7 +354,7 @@ def detect_exterior_damages(
         by = int((d["bbox"]["y"] / 100.0) * height)
         bw = int((d["bbox"]["width"] / 100.0) * width)
         bh = int((d["bbox"]["height"] / 100.0) * height)
-        color = (32, 45, 217) if d["type"] == "DENT" else (5, 138, 220)
+        color = (5, 138, 220) if d["type"] == "SCRATCH" else (32, 45, 217)
         cv2.rectangle(annotated, (bx, by), (bx + bw, by + bh), color, 2)
         label = f"{d['type']} {int(d['confidence'] * 100)}%"
         cv2.putText(
@@ -239,7 +378,7 @@ def detect_exterior_damages(
     elapsed_sec = round(time.perf_counter() - t0, 3)
 
     return {
-        "modelVersion": MODEL_VERSION,
+        "modelVersion": version,
         "device": device,
         "vehicleDetected": vehicle_detected,
         "inferenceTimeSec": elapsed_sec,
