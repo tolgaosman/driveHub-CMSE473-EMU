@@ -96,6 +96,12 @@ class SecurityTest extends TestCase
         $this->as('user-admin')->postJson('/api/demo/reset')->assertStatus(404);
     }
 
+    public function test_platform_overview_is_admin_only(): void
+    {
+        $this->as('user-ayse')->getJson('/api/admin/overview')->assertStatus(403);
+        $this->as('user-admin')->getJson('/api/admin/overview')->assertOk();
+    }
+
     public function test_demo_reset_requires_platform_admin(): void
     {
         $this->postJson('/api/demo/reset')->assertStatus(401);

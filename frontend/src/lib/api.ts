@@ -1,3 +1,31 @@
+import { readSession, refreshAccessToken } from '@/lib/session';
+
+/** fetch() that attaches the current access token and renews it once when it has expired */
+export async function authFetch(path: string, init: RequestInit, token?: string | null): Promise<Response> {
+  const send = (bearer: string | null) => {
+    const headers = new Headers(init.headers);
+    headers.set('Accept', 'application/json');
+    if (bearer) headers.set('Authorization', `Bearer ${bearer}`);
+    return fetch(path, { ...init, headers });
+  };
+
+  // Callers may hold a token from before the last renewal, so prefer the stored one
+  const bearer = token ? (readSession()?.token ?? token) : null;
+  const res = await send(bearer);
+  if (res.status !== 401 || !bearer) return res;
+
+  const renewed = await refreshAccessToken(bearer);
+  return renewed ? send(renewed) : res;
+}
+
+async function parseResponse<T>(res: Response, fallback: string): Promise<T> {
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.error ?? data?.message ?? `${fallback} (${res.status})`);
+  }
+  return data as T;
+}
+
 export async function apiFetch<T>(
   path: string,
   options: {
@@ -6,24 +34,16 @@ export async function apiFetch<T>(
     body?: unknown;
   } = {}
 ): Promise<T> {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-  };
-  if (options.token) {
-    headers.Authorization = `Bearer ${options.token}`;
-  }
-
-  const res = await fetch(path, {
-    method: options.method ?? 'GET',
-    headers,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-  });
-
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data?.error ?? `Request failed (${res.status})`);
-  }
-  return data as T;
+  const res = await authFetch(
+    path,
+    {
+      method: options.method ?? 'GET',
+      headers: { 'Content-Type': 'application/json' },
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    },
+    options.token
+  );
+  return parseResponse<T>(res, 'Request failed');
 }
 
 export async function apiUploadFormData<T>(
@@ -31,22 +51,8 @@ export async function apiUploadFormData<T>(
   formData: FormData,
   token?: string | null
 ): Promise<T> {
-  const headers: Record<string, string> = {};
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
-
-  const res = await fetch(path, {
-    method: 'POST',
-    headers,
-    body: formData,
-  });
-
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data?.error ?? `Upload failed (${res.status})`);
-  }
-  return data as T;
+  const res = await authFetch(path, { method: 'POST', body: formData }, token);
+  return parseResponse<T>(res, 'Upload failed');
 }
 
 export interface ChunkUploadSession {

@@ -6,6 +6,8 @@ import { ChevronUp, Clock, RotateCcw, SlidersHorizontal, UserPlus, Zap } from 'l
 import { useApp } from '@/context/AppContext';
 import { apiFetch } from '@/lib/api';
 import { t } from '@/lib/i18n';
+import { DEMO_MODE } from '@/lib/demo';
+import { Session, writeSession } from '@/lib/session';
 import { useDismiss } from '@/components/ui/useDismiss';
 
 const ROLE_SHORT: Record<string, { en: string; tr: string }> = {
@@ -32,6 +34,8 @@ export const DemoDirectorDock: React.FC = () => {
   const close = useCallback(() => setOpen(false), []);
   useDismiss(rootRef, open, close);
 
+  if (!DEMO_MODE) return null;
+
   const runDemoAction = async (
     label: string,
     path: string,
@@ -48,6 +52,24 @@ export const DemoDirectorDock: React.FC = () => {
       pushToast(label, 'Live state broadcast over WebSocket', 'success');
     } catch (err) {
       pushToast('Action failed', (err as Error).message, 'danger');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resetData = async () => {
+    if (!token || !user) return;
+    setBusy(true);
+    try {
+      const res = await apiFetch<Pick<Session, 'token' | 'refreshToken'>>('/api/demo/reset', {
+        method: 'POST',
+        token,
+      });
+      writeSession({ token: res.token, refreshToken: res.refreshToken, user });
+      bumpDataVersion();
+      pushToast('Demo reset', 'Seeded KKTC data restored', 'info');
+    } catch (err) {
+      pushToast('Reset failed', (err as Error).message, 'danger');
     } finally {
       setBusy(false);
     }
@@ -72,18 +94,17 @@ export const DemoDirectorDock: React.FC = () => {
               <span className="text-[13px] font-semibold text-[var(--ink-primary)]">
                 {t(lang, 'demoDirector')}
               </span>
-              <button
-                type="button"
-                onClick={async () => {
-                  await apiFetch('/api/demo/reset', { method: 'POST' });
-                  bumpDataVersion();
-                  pushToast('Demo reset', 'Seeded KKTC data restored', 'info');
-                }}
-                className="inline-flex items-center gap-1 rounded-[var(--r-sm)] px-1.5 py-1 text-xs text-[var(--ink-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)]"
-              >
-                <RotateCcw className="h-3 w-3" />
-                {t(lang, 'reset')}
-              </button>
+              {user?.role === 'PLATFORM_ADMIN' && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={resetData}
+                  className="inline-flex items-center gap-1 rounded-[var(--r-sm)] px-1.5 py-1 text-xs text-[var(--ink-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)] disabled:opacity-45"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  {t(lang, 'reset')}
+                </button>
+              )}
             </div>
 
             <div className="p-2">

@@ -15,6 +15,7 @@ import {
 import { Auction, Vehicle } from '@shared/contracts';
 import { useApp } from '@/context/AppContext';
 import { apiFetch } from '@/lib/api';
+import { DEMO_MODE } from '@/lib/demo';
 import { formatMoney, t } from '@/lib/i18n';
 import { VehicleStage } from '@/components/vehicles/VehicleStage';
 import { HandoverModal } from '@/components/auctions/HandoverModal';
@@ -475,6 +476,18 @@ export const LiveAuctionRoomPage: React.FC = () => {
                       </>
                     )}
                   </Callout>
+                ) : user?.role !== 'DEALER' ? (
+                  <Callout tone="warning" icon={<ShieldAlert className="h-4 w-4" />}>
+                    {tr ? (
+                      <>
+                        <strong>Gözlemci modu (REQ-7.1):</strong> yalnızca doğrulanmış alıcı galeriler teklif verebilir.
+                      </>
+                    ) : (
+                      <>
+                        <strong>Observer mode (REQ-7.1):</strong> only verified dealer accounts can place bids.
+                      </>
+                    )}
+                  </Callout>
                 ) : (
                   <>
                     <div className="mb-1.5 flex items-center justify-between text-xs">
@@ -550,7 +563,7 @@ export const LiveAuctionRoomPage: React.FC = () => {
               </span>
             </div>
 
-            {isLive && (
+            {DEMO_MODE && isLive && (
               <div className="flex flex-wrap gap-2 border-t border-[var(--border-subtle)] px-4 py-3">
                 <Button
                   size="sm"

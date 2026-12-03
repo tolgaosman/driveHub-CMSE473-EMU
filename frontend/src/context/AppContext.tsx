@@ -4,6 +4,7 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import { usePathname, useRouter } from 'next/navigation';
 import { User } from '@shared/contracts';
 import { apiFetch } from '@/lib/api';
+import { onSessionChange, readSession, Session, writeSession } from '@/lib/session';
 import { Currency, Lang } from '@/lib/i18n';
 
 export type RouteId =
@@ -124,20 +125,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setDataVersion((v) => v + 1);
   }, []);
 
-  // Hydrate persisted JWT session on client mount
+  // Hydrate the persisted session on client mount and follow renewals / forced sign-out
   useEffect(() => {
-    try {
-      const savedToken = window.localStorage.getItem('drivehub_token');
-      const savedUser = window.localStorage.getItem('drivehub_user');
-      if (savedToken && savedUser) {
-        setToken(savedToken);
-        setUser(JSON.parse(savedUser) as User);
-      }
-    } catch {
-      // ignore storage errors
-    } finally {
-      setHydrated(true);
+    const saved = readSession();
+    if (saved) {
+      setToken(saved.token);
+      setUser(saved.user);
     }
+    setHydrated(true);
+    return onSessionChange((session) => {
+      setToken(session?.token ?? null);
+      setUser(session?.user ?? null);
+    });
   }, []);
 
   useEffect(() => {
@@ -155,24 +154,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
   }, []);
 
-  const persistSession = (newToken: string, newUser: User) => {
-    setToken(newToken);
-    setUser(newUser);
-    try {
-      window.localStorage.setItem('drivehub_token', newToken);
-      window.localStorage.setItem('drivehub_user', JSON.stringify(newUser));
-    } catch {
-      // ignore
-    }
-  };
-
   const switchPersona = useCallback(
     async (userId: string, targetRoute?: RouteId) => {
-      const res = await apiFetch<{ token: string; user: User }>('/api/auth/demo-switch', {
+      const res = await apiFetch<Session>('/api/auth/demo-switch', {
         method: 'POST',
         body: { userId },
       });
-      persistSession(res.token, res.user);
+      writeSession({ token: res.token, refreshToken: res.refreshToken, user: res.user });
       if (targetRoute) {
         setRoute(targetRoute);
       } else {
@@ -193,11 +181,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const loginWithCredentials = useCallback(
     async (email: string, password: string) => {
-      const res = await apiFetch<{ token: string; user: User }>('/api/auth/login', {
+      const res = await apiFetch<Session>('/api/auth/login', {
         method: 'POST',
         body: { email, password },
       });
-      persistSession(res.token, res.user);
+      writeSession({ token: res.token, refreshToken: res.refreshToken, user: res.user });
       if (res.user.role === 'DEALER') setRoute('live-room');
       else if (res.user.role === 'INSPECTOR') setRoute('inspector');
       else if (res.user.role === 'PLATFORM_ADMIN') setRoute('admin');
@@ -209,16 +197,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const logout = useCallback(() => {
-    setUser(null);
-    setToken(null);
-    try {
-      window.localStorage.removeItem('drivehub_token');
-      window.localStorage.removeItem('drivehub_user');
-    } catch {
-      // ignore
+    const refreshToken = readSession()?.refreshToken;
+    if (refreshToken) {
+      // REQ-1.7: revoke server-side; the local session is cleared either way
+      apiFetch('/api/auth/logout', { method: 'POST', body: { refreshToken } }).catch(() => {});
     }
+    writeSession(null);
     setRoute('landing');
-    pushToast('Signed out', 'Session cleared', 'info');
+    pushToast('Signed out', 'Session revoked', 'info');
   }, [pushToast, setRoute]);
 
   return (

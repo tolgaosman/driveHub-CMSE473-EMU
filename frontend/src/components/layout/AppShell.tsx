@@ -38,7 +38,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'schedule', labelKey: 'navSchedule', icon: PlusCircle, roles: ['GALLERY_MANAGER', 'PLATFORM_ADMIN'] },
   { id: 'live-room', labelKey: 'navLiveRoom', icon: Radio, roles: ['DEALER', 'GALLERY_MANAGER', 'PLATFORM_ADMIN'], live: true },
   { id: 'reports', labelKey: 'navReports', icon: BarChart3, roles: ['GALLERY_MANAGER', 'PLATFORM_ADMIN'] },
-  { id: 'admin', labelKey: 'navAdmin', icon: Shield, roles: ['PLATFORM_ADMIN', 'GALLERY_MANAGER'] },
+  { id: 'admin', labelKey: 'navAdmin', icon: Shield, roles: ['PLATFORM_ADMIN'] },
 ];
 
 const ROLE_LABEL: Record<Role, { en: string; tr: string }> = {

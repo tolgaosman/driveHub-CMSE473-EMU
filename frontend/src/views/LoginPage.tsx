@@ -6,6 +6,7 @@ import { useApp } from '@/context/AppContext';
 import { Wordmark } from '@/components/layout/AppShell';
 import { LanguageMenu } from '@/components/ui/LanguageMenu';
 import { Field, buttonClass, inputClass } from '@/components/ui/primitives';
+import { DEMO_MODE } from '@/lib/demo';
 
 const DEMO_ROLES = [
   {
@@ -36,8 +37,8 @@ const DEMO_ROLES = [
 
 export const LoginPage: React.FC = () => {
   const { switchPersona, loginWithCredentials, pushToast, lang } = useApp();
-  const [email, setEmail] = useState('ayse.kaya@gallery-lefkosa.com');
-  const [password, setPassword] = useState('password123');
+  const [email, setEmail] = useState(DEMO_MODE ? 'ayse.kaya@gallery-lefkosa.com' : '');
+  const [password, setPassword] = useState(DEMO_MODE ? 'password123' : '');
   const [loginError, setLoginError] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
   const [loadingRole, setLoadingRole] = useState<string | null>(null);
@@ -76,7 +77,7 @@ export const LoginPage: React.FC = () => {
       </header>
 
       <main className="flex flex-1 items-center justify-center px-4 py-8">
-        <div className="w-full max-w-[44rem]">
+        <div className={`w-full ${DEMO_MODE ? 'max-w-[44rem]' : 'max-w-[22rem]'}`}>
           <h1 className="text-lg font-semibold">{tr ? 'Giriş yap' : 'Sign in'}</h1>
           <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
             {tr
@@ -84,7 +85,9 @@ export const LoginPage: React.FC = () => {
               : 'Vehicle inspection and dealer auctions for North Cyprus galleries.'}
           </p>
 
-          <div className="mt-4 grid overflow-hidden rounded-[var(--r-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] md:grid-cols-2">
+          <div
+            className={`mt-4 grid overflow-hidden rounded-[var(--r-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] ${DEMO_MODE ? 'md:grid-cols-2' : ''}`}
+          >
             <form onSubmit={handleManualLogin} className="space-y-3 p-5">
               <Field label={tr ? 'İş e-postası' : 'Work email'} htmlFor="login-email">
                 <input
@@ -124,33 +127,35 @@ export const LoginPage: React.FC = () => {
               </p>
             </form>
 
-            <div className="border-t border-[var(--border-subtle)] p-3 md:border-l md:border-t-0">
-              <div className="eyebrow px-2 pb-1 pt-1">{tr ? 'Demo hesapları' : 'Demo accounts'}</div>
-              <ul>
-                {DEMO_ROLES.map((r) => (
-                  <li key={r.id}>
-                    <button
-                      type="button"
-                      disabled={loadingRole !== null}
-                      onClick={() => handleRoleLaunch(r.id)}
-                      className="group flex w-full items-center gap-3 rounded-[var(--r-md)] px-2 py-2 text-left transition-colors duration-100 hover:bg-[var(--bg-hover)] disabled:opacity-60"
-                    >
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[13px] font-medium">{r.name}</span>
-                        <span className="block truncate text-[11px] text-[var(--ink-muted)]">
-                          {r.role[lang]} · {r.tenant}
+            {DEMO_MODE && (
+              <div className="border-t border-[var(--border-subtle)] p-3 md:border-l md:border-t-0">
+                <div className="eyebrow px-2 pb-1 pt-1">{tr ? 'Demo hesapları' : 'Demo accounts'}</div>
+                <ul>
+                  {DEMO_ROLES.map((r) => (
+                    <li key={r.id}>
+                      <button
+                        type="button"
+                        disabled={loadingRole !== null}
+                        onClick={() => handleRoleLaunch(r.id)}
+                        className="group flex w-full items-center gap-3 rounded-[var(--r-md)] px-2 py-2 text-left transition-colors duration-100 hover:bg-[var(--bg-hover)] disabled:opacity-60"
+                      >
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[13px] font-medium">{r.name}</span>
+                          <span className="block truncate text-[11px] text-[var(--ink-muted)]">
+                            {r.role[lang]} · {r.tenant}
+                          </span>
                         </span>
-                      </span>
-                      {loadingRole === r.id ? (
-                        <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--ink-muted)]" />
-                      ) : (
-                        <ArrowRight className="h-4 w-4 shrink-0 text-[var(--ink-muted)] transition-[color,transform] duration-150 group-hover:translate-x-0.5 group-hover:text-[var(--brand)]" />
-                      )}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
+                        {loadingRole === r.id ? (
+                          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--ink-muted)]" />
+                        ) : (
+                          <ArrowRight className="h-4 w-4 shrink-0 text-[var(--ink-muted)] transition-[color,transform] duration-150 group-hover:translate-x-0.5 group-hover:text-[var(--brand)]" />
+                        )}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
         </div>
       </main>

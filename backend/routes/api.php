@@ -58,7 +58,8 @@ Route::middleware(['jwt'])->group(function () {
         ->middleware('throttle:bids');
 
     Route::get('/reports/summary', [PlatformController::class, 'reportsSummary']);
-    Route::get('/admin/overview', [PlatformController::class, 'adminOverview']);
+    Route::get('/admin/overview', [PlatformController::class, 'adminOverview'])
+        ->middleware('role:PLATFORM_ADMIN');
     Route::patch('/admin/tenants/{id}/toggle', [PlatformController::class, 'toggleTenant'])
         ->middleware('role:PLATFORM_ADMIN');
 
