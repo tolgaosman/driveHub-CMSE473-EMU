@@ -7,27 +7,20 @@
 
 ## Bölüm 1 — Türkçe Kullanım Kılavuzu
 
-### 1. Hızlı Başlangıç (Tek Komutla Çalıştırma)
+### 1. Hızlı Başlangıç (Tek Komutla Localhost Demosu)
 
-#### Windows (Yerel Geliştirme / Sınıf Demosu)
 ```powershell
 .\scripts\start-all.ps1
 ```
-Bu komut 3 servisi arka planda ayağa kaldırır:
+Bu komut 3 servisi yerel makinenizde arka planda ayağa kaldırır:
 - **Laravel 13 API & Atomik İhale Motoru:** `http://127.0.0.1:8000`
 - **Python FastAPI + YOLOv8 + OpenCV AI Servisi:** `http://127.0.0.1:8001`
 - **Next.js 15 Web Platformu:** `http://localhost:3000`
 
-Tüm servisleri kapatmak için:
+Tüm yerel servisleri kapatmak için:
 ```powershell
 .\scripts\stop-all.ps1
 ```
-
-#### Docker Compose (Linux / Üretim / Konteyner Ortamı)
-```bash
-docker compose up --build -d
-```
-Servisler: `postgres (TimescaleDB pg16)`, `redis:7-alpine`, `ai-service`, `backend`, `frontend`, `nginx (:80)`.
 
 ---
 

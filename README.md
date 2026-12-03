@@ -17,14 +17,13 @@ DriveHub is a multi-tenant B2B vehicle inspection, computer-vision damage valuat
 | `mobile/` | **React Native (Expo 52)**, TypeScript, `AsyncStorage`, `react-native-svg` | Cross-platform iOS/Android Field Inspector app (`<= 3` screens, `>= 44 px` touch targets, offline yard queue + resumable chunk sync) |
 | `shared/` | TypeScript | Shared domain contracts, ISO 3779 VIN validator, valuation model |
 | `tests/load/` | **Python + Locust** | Headless multi-dealer load test (`locustfile.py`) and automated live benchmark suite (`run_benchmarks.py`) |
-| `infra/` & `docker-compose.yml` | Docker, TimescaleDB pg16, Redis 7 AOF, Nginx 1.27 | Full containerized deployment with reverse proxy & security headers |
-| `documents/` | Markdown, DOCX, PDF, PPTX | SRS, PPM, diagrams, `WP4_Benchmark_and_Test_Report.md`, `USER_GUIDE_TR_EN.md` |
+| `scripts/` | PowerShell | One-command localhost startup (`start-all.ps1`) and cleanup (`stop-all.ps1`) |
+| `documents/` | Markdown, DOCX, PDF, PPTX | SRS, PPM, diagrams, `DriveHub_Final_Report_Gr17.docx`, `WP4_Benchmark_and_Test_Report.md`, `USER_GUIDE_TR_EN.md` |
 
 ---
 
-## Quick Start
+## Quick Start (Localhost Demo)
 
-### Option A — Windows Native (1 Command)
 ```powershell
 .\scripts\start-all.ps1
 ```
@@ -33,16 +32,10 @@ Opens:
 - **Laravel API:** `http://127.0.0.1:8000/api/health`
 - **Python AI Vision Service:** `http://127.0.0.1:8001/health`
 
-To stop all background ports (`:3000`, `:8000`, `:8001`):
+To stop all local ports (`:3000`, `:8000`, `:8001`):
 ```powershell
 .\scripts\stop-all.ps1
 ```
-
-### Option B — Docker Compose
-```bash
-docker compose up --build -d
-```
-Access the unified stack via Nginx on `http://localhost`.
 
 ---
 
