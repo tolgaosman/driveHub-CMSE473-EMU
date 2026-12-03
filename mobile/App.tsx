@@ -1,361 +1,371 @@
-import React, { useMemo, useState } from 'react';
-import {
-  SafeAreaView,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import * as ImagePicker from 'expo-image-picker';
 import Svg, { Rect, Text as SvgText } from 'react-native-svg';
-import { DriveHubMobileClient } from './src/api';
+import { DriveHubMobileClient, Session } from './src/api';
+import { useInspection } from './src/useInspection';
 import {
-  DamageDetection,
-  DecodedVin,
+  CHECKLIST_ITEMS,
+  ChecklistStatus,
+  DAMAGE_TYPES,
+  DamageType,
   MANDATORY_ANGLES,
   PhotoAngle,
+  emptySpec,
+  specComplete,
   validateIso3779Vin,
 } from './src/types';
 
-const DEFAULT_DAMAGES: DamageDetection[] = [
-  {
-    id: 'rn-dmg-1',
-    angle: 'right',
-    panel: 'Front door, right side',
-    type: 'DENT',
-    confidence: 0.91,
-    bbox: { x: 52, y: 44, width: 20, height: 18 },
-    source: 'AI',
-    confirmedByInspector: true,
-    estimatedDeductionGbp: 280,
-  },
-  {
-    id: 'rn-dmg-2',
-    angle: 'rear',
-    panel: 'Rear bumper',
-    type: 'SCRATCH',
-    confidence: 0.85,
-    bbox: { x: 18, y: 56, width: 16, height: 14 },
-    source: 'AI',
-    confirmedByInspector: true,
-    estimatedDeductionGbp: 170,
-  },
-];
+const NEXT_STATUS: Record<ChecklistStatus, ChecklistStatus> = { OK: 'ATTENTION', ATTENTION: 'FAIL', FAIL: 'OK' };
 
 export default function App() {
   const [apiUrl, setApiUrl] = useState('http://10.0.2.2:8000');
-  const client = useMemo(() => new DriveHubMobileClient(apiUrl), [apiUrl]);
+  const [session, setSession] = useState<Session | null>(null);
+  const lost = useRef(() => {});
+  const client = useRef(new DriveHubMobileClient(null, () => lost.current())).current;
 
-  const [authenticated, setAuthenticated] = useState(false);
   const [email, setEmail] = useState('inspector@gallery-lefkosa.com');
-  const [password, setPassword] = useState('password123');
-  const [inspectorLabel, setInspectorLabel] = useState('');
-
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [password, setPassword] = useState('');
   const [offlineMode, setOfflineMode] = useState(false);
-  const [statusBanner, setStatusBanner] = useState<string | null>(null);
-
-  // Step 1: VIN
-  const [vin, setVin] = useState('WAUZZZ8V4KA098765');
-  const [mileageKm, setMileageKm] = useState('54200');
-  const [notes, setNotes] = useState('Clean interior. Ready for B2B auction.');
-  const [decoded, setDecoded] = useState<DecodedVin | null>(null);
-
-  // Step 2: 8 Mandatory Angles + Chunk Queue
-  const [capturedAngles, setCapturedAngles] = useState<PhotoAngle[]>([]);
-  const [queuedCount, setQueuedCount] = useState(0);
-  const [chunkProgressPct, setChunkProgressPct] = useState(0);
-
-  // Step 3: YOLOv8 Review & Finalize
-  const [plateBlur, setPlateBlur] = useState(true);
-  const [damages, setDamages] = useState<DamageDetection[]>(DEFAULT_DAMAGES);
   const [busy, setBusy] = useState(false);
+  const [price, setPrice] = useState<number | null>(null);
+  const [manualPanel, setManualPanel] = useState('');
+  const [manualAngle, setManualAngle] = useState<PhotoAngle>('front');
+  const [manualType, setManualType] = useState<DamageType>('SCRATCH');
 
-  const vinValidation = useMemo(() => validateIso3779Vin(vin), [vin]);
+  const inspection = useInspection(client, Boolean(session), offlineMode);
+  const { draft, online, notice, setNotice, update, setDraft, addPhoto, reset, retry } = inspection;
 
-  const estimatedPriceGbp = useMemo(() => {
-    const base = 15200;
-    const deduction = damages
-      .filter((d) => d.confirmedByInspector)
-      .reduce((acc, d) => acc + d.estimatedDeductionGbp, 0);
-    return Math.max(4500, base - deduction);
-  }, [damages]);
+  lost.current = () => {
+    setSession(null);
+    setNotice('Your session ended. Sign in again; the draft is kept.');
+  };
 
-  const handleLogin = async () => {
+  // A stored session lets an inspector keep working in a yard with no signal
+  useEffect(() => {
+    DriveHubMobileClient.restore().then((stored) => {
+      if (!stored) return;
+      client.session = stored;
+      setApiUrl(stored.baseUrl);
+      setSession(stored);
+    });
+  }, [client]);
+
+  const vinValidation = useMemo(() => validateIso3779Vin(draft.vin), [draft.vin]);
+  const photos = MANDATORY_ANGLES.map((a) => ({ ...a, job: draft.photos[a.id] }));
+  const captured = photos.filter((p) => p.job).length;
+  const analysed = photos.filter((p) => p.job?.status === 'done');
+  const pending = draft.damages.filter((d) => d.confirmedByInspector === null).length;
+  const failed = photos.filter((p) => p.job?.status === 'error').length;
+
+  useEffect(() => {
+    if (!session || !online || !draft.spec || !specComplete(draft.spec)) return;
+    let cancelled = false;
+    client
+      .previewValuation(draft.spec, Number(draft.mileageKm) || 0, draft.damages)
+      .then((value) => !cancelled && setPrice(value))
+      .catch(() => !cancelled && setPrice(null));
+    return () => {
+      cancelled = true;
+    };
+  }, [client, session, online, draft.spec, draft.mileageKm, draft.damages]);
+
+  const run = async (task: () => Promise<void>) => {
     setBusy(true);
-    setStatusBanner(null);
+    setNotice(null);
     try {
-      const session = await client.login(email, password);
-      setInspectorLabel(`${session.fullName} · ${session.tenantName}`);
-      setAuthenticated(true);
+      await task();
     } catch (err) {
-      setStatusBanner((err as Error).message);
+      setNotice((err as Error).message);
     } finally {
       setBusy(false);
     }
   };
 
-  const handleDecodeAndContinue = async () => {
-    if (!vinValidation.valid) {
-      setStatusBanner(vinValidation.reason ?? 'Invalid VIN');
-      return;
-    }
-    setBusy(true);
-    setStatusBanner(null);
-    try {
-      const spec = await client.decodeVin(vin.trim().toUpperCase());
-      setDecoded(spec);
-      setStep(2);
-    } catch {
-      setDecoded({
-        vin: vin.trim().toUpperCase(),
-        make: 'Audi',
-        model: 'A3 Sportback',
-        year: 2020,
-        bodyType: 'Hatchback',
-        engine: '1.5 TFSI',
-        fuel: 'Petrol',
-        transmission: 'Automatic',
-        source: 'OFFLINE_WMI',
-      });
-      setStep(2);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const handleLogin = () => run(async () => setSession(await client.login(apiUrl, email.trim(), password)));
 
-  const handleCaptureAngle = async (angle: PhotoAngle) => {
-    setStatusBanner(null);
-    let base64Payload = 'R0lGODlhAQABAAAAACwAAAAAAQABAAA=';
+  const handleLogout = () => run(async () => {
+    await client.logout();
+    setSession(null);
+  });
 
-    try {
-      const perm = await ImagePicker.requestCameraPermissionsAsync();
-      if (perm.granted) {
-        const shot = await ImagePicker.launchCameraAsync({
-          quality: 0.75,
-          base64: true,
+  const handleDecode = () =>
+    run(async () => {
+      const vin = draft.vin.trim().toUpperCase();
+      try {
+        if (!online) throw new Error('offline');
+        const decoded = await client.decodeVin(vin);
+        const manual = decoded.source === 'WMI_FALLBACK';
+        update({
+          vin,
+          needsManualEntry: manual,
+          spec: { ...decoded, year: decoded.year ? String(decoded.year) : '' },
+          step: manual ? 1 : 2,
         });
-        if (!shot.canceled && shot.assets[0]?.base64) {
-          base64Payload = shot.assets[0].base64;
-        }
+        if (manual) setNotice('No decoder knows this VIN. Enter the details by hand.');
+      } catch (err) {
+        update({ vin, needsManualEntry: true, spec: draft.spec ?? emptySpec() });
+        setNotice(`Decoder unavailable (${(err as Error).message}). Enter the details by hand.`);
       }
-    } catch {
-      // Fallback synthetic frame in simulator environments without camera hardware
-    }
+    });
 
-    if (!capturedAngles.includes(angle)) {
-      setCapturedAngles((prev) => [...prev, angle]);
-    }
-
-    if (offlineMode) {
-      const q = await client.enqueueOfflineCapture({
-        id: `q-${angle}-${Date.now()}`,
-        angle,
-        fileName: `${angle}.jpg`,
-        dataBase64: base64Payload,
-        createdAt: new Date().toISOString(),
-      });
-      setQueuedCount(q.length);
-      setStatusBanner(`Queued ${angle}.jpg locally in AsyncStorage (${q.length} pending).`);
+  const changeVin = (value: string) => {
+    const next = value.toUpperCase();
+    if (captured === 0) {
+      update({ vin: next, spec: null, needsManualEntry: false, vehicleId: null });
       return;
     }
+    Alert.alert('Start a new inspection?', 'Changing the VIN discards the photos taken so far.', [
+      { text: 'Keep', style: 'cancel' },
+      { text: 'Discard', style: 'destructive', onPress: () => void reset().then(() => update({ vin: next })) },
+    ]);
+  };
 
-    try {
-      await client.uploadCaptureResumable(angle, `${angle}.jpg`, base64Payload, (done, total) => {
-        setChunkProgressPct(Math.round((done / total) * 100));
+  const handleCapture = (angle: PhotoAngle) =>
+    run(async () => {
+      const camera = await ImagePicker.requestCameraPermissionsAsync();
+      const shot = camera.granted
+        ? await ImagePicker.launchCameraAsync({ quality: 0.75 }).catch(() =>
+            ImagePicker.launchImageLibraryAsync({ quality: 0.75 })
+          )
+        : await ImagePicker.launchImageLibraryAsync({ quality: 0.75 });
+      if (!shot.canceled && shot.assets[0]) await addPhoto(angle, shot.assets[0].uri);
+    });
+
+  const confirmDamage = (id: string, confirmed: boolean) =>
+    setDraft((d) => ({
+      ...d,
+      damages: d.damages.map((x) => (x.id === id ? { ...x, confirmedByInspector: confirmed } : x)),
+    }));
+
+  const addManualDamage = () => {
+    if (!manualPanel.trim()) {
+      setNotice('Name the damaged panel first.');
+      return;
+    }
+    setDraft((d) => ({
+      ...d,
+      damages: [
+        ...d.damages,
+        {
+          id: `manual-${Date.now()}`,
+          angle: manualAngle,
+          panel: manualPanel.trim(),
+          type: manualType,
+          confidence: 1,
+          bbox: { x: 45, y: 45, width: 12, height: 11 },
+          source: 'MANUAL',
+          confirmedByInspector: true,
+          estimatedDeductionGbp: DAMAGE_TYPES.find((t) => t.id === manualType)?.deductionGbp ?? 200,
+        },
+      ],
+    }));
+    setManualPanel('');
+  };
+
+  const blocker = !online
+    ? 'Finalizing needs a connection'
+    : analysed.length < 8
+    ? `${8 - analysed.length} angle(s) not yet uploaded and analysed`
+    : pending > 0
+    ? `Accept or reject ${pending} AI finding(s)`
+    : null;
+
+  const handleFinalize = () =>
+    run(async () => {
+      if (!draft.vehicleId || blocker) return;
+      const total = analysed.reduce((sum, p) => sum + (p.job?.inferenceTimeSec ?? 0), 0);
+      const suggested = await client.completeInspection({
+        vehicleId: draft.vehicleId,
+        mileageKm: Number(draft.mileageKm) || 0,
+        notes: draft.notes,
+        plateBlurEnabled: draft.plateBlur,
+        inferenceTimeSec: Number((total / analysed.length).toFixed(2)),
+        modelVersion: analysed[0]?.job?.modelVersion,
+        checklist: draft.checklist,
+        damages: draft.damages,
       });
-      setStatusBanner(`Uploaded ${angle}.jpg via resumable chunked session.`);
-    } catch (err) {
-      setStatusBanner(`Saved to offline queue: ${(err as Error).message}`);
-    }
-  };
+      await reset();
+      setPrice(null);
+      setNotice(`Report published · suggested price £${suggested.toLocaleString()}`);
+    });
 
-  const handleSyncOfflineQueue = async () => {
-    setBusy(true);
-    try {
-      const synced = await client.flushOfflineQueue((rem) => setQueuedCount(rem));
-      setStatusBanner(`Synced ${synced} queued yard photos via /api/uploads/{id}/chunk.`);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleFinalizeReport = async () => {
-    if (!decoded) return;
-    setBusy(true);
-    setStatusBanner(null);
-    try {
-      const res = await client.finalizeInspection({
-        decoded,
-        mileageKm: Number(mileageKm) || 54200,
-        notes,
-        plateBlurEnabled: plateBlur,
-        inferenceTimeSec: 1.42,
-        damages,
-      });
-      setStatusBanner(
-        `Report synced (${res.vehicleId}) · Suggested £${res.suggestedPrice.toLocaleString()}`
-      );
-      setStep(1);
-      setCapturedAngles([]);
-    } catch (err) {
-      setStatusBanner((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const spec = draft.spec;
+  const canCapture = vinValidation.valid && specComplete(spec) && draft.mileageKm !== '';
 
   return (
     <SafeAreaView style={styles.safe}>
       <StatusBar style="light" />
-      <ScrollView contentContainerStyle={styles.container}>
+      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
         <View style={styles.headerRow}>
-          <View>
+          <View style={styles.headerText}>
             <Text style={styles.brandTag}>DRIVEHUB · FIELD INSPECTOR</Text>
-            <Text style={styles.title}>
-              {authenticated ? inspectorLabel : 'Inspector Sign-In (JWT)'}
-            </Text>
+            <Text style={styles.title}>{session ? session.label : 'Inspector sign-in'}</Text>
           </View>
-          {authenticated && (
+          {session && (
             <TouchableOpacity
-              style={[styles.netPill, offlineMode && styles.netPillOffline]}
+              style={[styles.netPill, !online && styles.netPillOffline]}
               onPress={() => setOfflineMode((v) => !v)}
             >
-              <Text style={styles.netPillText}>{offlineMode ? 'OFFLINE YARD' : '5G ONLINE'}</Text>
+              <Text style={styles.netPillText}>{online ? 'ONLINE' : 'OFFLINE'}</Text>
             </TouchableOpacity>
           )}
         </View>
 
-        {statusBanner && (
+        {notice && (
           <View style={styles.banner}>
-            <Text style={styles.bannerText}>{statusBanner}</Text>
+            <Text style={styles.bannerText}>{notice}</Text>
           </View>
         )}
 
-        {!authenticated ? (
+        {!session ? (
           <View style={styles.card}>
             <Text style={styles.label}>API Endpoint</Text>
             <TextInput style={styles.input} value={apiUrl} onChangeText={setApiUrl} autoCapitalize="none" />
-
             <Text style={styles.label}>Inspector Email</Text>
             <TextInput style={styles.input} value={email} onChangeText={setEmail} autoCapitalize="none" />
-
             <Text style={styles.label}>Password</Text>
             <TextInput style={styles.input} value={password} onChangeText={setPassword} secureTextEntry />
-
             <TouchableOpacity style={styles.primaryBtn} onPress={handleLogin} disabled={busy}>
-              <Text style={styles.primaryBtnText}>{busy ? 'Signing in…' : 'Sign In to Gallery Tenant'}</Text>
+              <Text style={styles.primaryBtnText}>{busy ? 'Signing in…' : 'Sign in'}</Text>
             </TouchableOpacity>
           </View>
         ) : (
           <>
-            {/* 3-Step Indicator (<= 3 Screens per NFR-USE1) */}
+            {/* 3-step flow (NFR-USE1) */}
             <View style={styles.stepBar}>
-              {[
-                { id: 1, label: '1. VIN & Spec' },
-                { id: 2, label: '2. 8-Angle Capture' },
-                { id: 3, label: '3. AI Damage Review' },
-              ].map((s) => (
+              {([1, 2, 3] as const).map((id) => (
                 <TouchableOpacity
-                  key={s.id}
-                  style={[styles.stepTab, step === s.id && styles.stepTabActive]}
-                  onPress={() => setStep(s.id as 1 | 2 | 3)}
+                  key={id}
+                  style={[styles.stepTab, draft.step === id && styles.stepTabActive]}
+                  disabled={id > 1 && !canCapture}
+                  onPress={() => update({ step: id })}
                 >
-                  <Text style={[styles.stepTabText, step === s.id && styles.stepTabTextActive]}>
-                    {s.label}
+                  <Text style={[styles.stepTabText, draft.step === id && styles.stepTabTextActive]}>
+                    {id === 1 ? '1. VIN' : id === 2 ? '2. Photos' : '3. Review'}
                   </Text>
                 </TouchableOpacity>
               ))}
             </View>
 
-            {step === 1 && (
+            {draft.step === 1 && (
               <View style={styles.card}>
-                <Text style={styles.label}>17-Character ISO 3779 VIN (REQ-2.1)</Text>
+                <Text style={styles.label}>VIN (ISO 3779)</Text>
                 <TextInput
                   style={styles.input}
-                  value={vin}
+                  value={draft.vin}
                   maxLength={17}
                   autoCapitalize="characters"
-                  onChangeText={(v) => setVin(v.toUpperCase())}
+                  onChangeText={changeVin}
                 />
                 <Text style={[styles.helper, !vinValidation.valid && styles.helperErr]}>
-                  {vinValidation.valid
-                    ? 'Valid ISO 3779 check · Ready for NHTSA vPIC & WMI lookup'
-                    : vinValidation.reason}
+                  {vinValidation.valid ? 'VIN format is valid' : vinValidation.reason}
                 </Text>
 
                 <Text style={styles.label}>Odometer (km)</Text>
                 <TextInput
                   style={styles.input}
-                  value={mileageKm}
+                  value={draft.mileageKm}
                   keyboardType="numeric"
-                  onChangeText={setMileageKm}
+                  onChangeText={(mileageKm) => update({ mileageKm })}
                 />
+                <Text style={styles.label}>Inspector notes</Text>
+                <TextInput style={styles.input} value={draft.notes} onChangeText={(notes) => update({ notes })} />
 
-                <Text style={styles.label}>Inspector Yard Notes</Text>
-                <TextInput style={styles.input} value={notes} onChangeText={setNotes} />
-
-                <TouchableOpacity style={styles.primaryBtn} onPress={handleDecodeAndContinue} disabled={busy}>
-                  <Text style={styles.primaryBtnText}>Decode VIN & Proceed to 8 Angles →</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-
-            {step === 2 && (
-              <View style={styles.card}>
-                <Text style={styles.sectionTitle}>
-                  Mandatory Exterior Angles ({capturedAngles.length}/8) · Chunk Progress {chunkProgressPct}%
-                </Text>
-                <View style={styles.angleGrid}>
-                  {MANDATORY_ANGLES.map((ang) => {
-                    const done = capturedAngles.includes(ang.id);
-                    return (
-                      <TouchableOpacity
-                        key={ang.id}
-                        style={[styles.angleBtn, done && styles.angleBtnDone]}
-                        onPress={() => handleCaptureAngle(ang.id)}
-                      >
-                        <Text style={[styles.angleBtnText, done && styles.angleBtnTextDone]}>
-                          {done ? `✓ ${ang.label}` : `+ ${ang.label}`}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-
-                {queuedCount > 0 && !offlineMode && (
-                  <TouchableOpacity style={styles.secondaryBtn} onPress={handleSyncOfflineQueue}>
-                    <Text style={styles.secondaryBtnText}>
-                      Resume & Flush Offline Chunk Queue ({queuedCount})
-                    </Text>
-                  </TouchableOpacity>
+                {spec && draft.needsManualEntry && (
+                  <>
+                    {(['make', 'model', 'year', 'engine'] as const).map((key) => (
+                      <TextInput
+                        key={key}
+                        style={styles.input}
+                        value={spec[key]}
+                        editable={!draft.vehicleId}
+                        placeholder={key.toUpperCase()}
+                        placeholderTextColor="#6f6f69"
+                        keyboardType={key === 'year' ? 'numeric' : 'default'}
+                        onChangeText={(value) => update({ spec: { ...spec, [key]: value } })}
+                      />
+                    ))}
+                  </>
+                )}
+                {spec && !draft.needsManualEntry && (
+                  <Text style={styles.sectionTitle}>
+                    {spec.year} {spec.make} {spec.model}
+                  </Text>
                 )}
 
                 <TouchableOpacity
-                  style={[styles.primaryBtn, capturedAngles.length < 8 && styles.btnDisabled]}
-                  disabled={capturedAngles.length < 8}
-                  onPress={() => setStep(3)}
+                  style={[styles.secondaryBtn, !vinValidation.valid && styles.btnDisabled]}
+                  onPress={handleDecode}
+                  disabled={busy || !vinValidation.valid}
                 >
-                  <Text style={styles.primaryBtnText}>Run YOLOv8 Damage & Plate Blur →</Text>
+                  <Text style={styles.secondaryBtnText}>Decode VIN</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.primaryBtn, !canCapture && styles.btnDisabled]}
+                  onPress={() => update({ step: 2 })}
+                  disabled={!canCapture}
+                >
+                  <Text style={styles.primaryBtnText}>Continue to photos →</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.secondaryBtn} onPress={handleLogout}>
+                  <Text style={styles.secondaryBtnText}>Sign out</Text>
                 </TouchableOpacity>
               </View>
             )}
 
-            {step === 3 && (
+            {draft.step === 2 && (
               <View style={styles.card}>
                 <Text style={styles.sectionTitle}>
-                  {decoded?.year ?? 2020} {decoded?.make ?? 'Audi'} {decoded?.model ?? 'A3'} · YOLOv8 Overlay
+                  Captured {captured}/8 · analysed {analysed.length}/8
                 </Text>
+                <View style={styles.angleGrid}>
+                  {photos.map(({ id, label, job }) => (
+                    <TouchableOpacity
+                      key={id}
+                      style={[styles.angleBtn, job?.status === 'done' && styles.angleBtnDone]}
+                      onPress={() => handleCapture(id)}
+                      disabled={busy}
+                    >
+                      <Text style={[styles.angleBtnText, job?.status === 'done' && styles.angleBtnTextDone]}>
+                        {job?.status === 'done' ? '✓ ' : ''}
+                        {label}
+                      </Text>
+                      {job && job.status !== 'done' && (
+                        <Text style={styles.angleBtnText}>
+                          {job.status === 'error' ? 'failed' : `queued ${Math.round(job.progress * 100)}%`}
+                        </Text>
+                      )}
+                      {job?.warning && <Text style={styles.helperErr}>check quality</Text>}
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                <TouchableOpacity
+                  style={styles.secondaryBtn}
+                  onPress={() => update({ plateBlur: !draft.plateBlur })}
+                >
+                  <Text style={styles.secondaryBtnText}>Plate and face blur: {draft.plateBlur ? 'ON' : 'OFF'}</Text>
+                </TouchableOpacity>
+                {failed > 0 && (
+                  <TouchableOpacity style={styles.secondaryBtn} onPress={retry}>
+                    <Text style={styles.secondaryBtnText}>Retry {failed} failed upload(s)</Text>
+                  </TouchableOpacity>
+                )}
+                <TouchableOpacity style={styles.primaryBtn} onPress={() => update({ step: 3 })}>
+                  <Text style={styles.primaryBtnText}>Review findings →</Text>
+                </TouchableOpacity>
+              </View>
+            )}
 
-                {/* Bounding-box canvas (REQ-4.3) */}
+            {draft.step === 3 && (
+              <View style={styles.card}>
+                <Text style={styles.sectionTitle}>Damage ({draft.damages.length})</Text>
                 <View style={styles.svgStage}>
-                  <Svg width="100%" height="150" viewBox="0 0 100 60">
-                    <Rect x="12" y="18" width="76" height="28" rx="6" fill="#232320" stroke="#52524e" strokeWidth="0.8" />
-                    {damages
-                      .filter((d) => d.confirmedByInspector)
+                  <Svg width="100%" height={150} viewBox="0 0 100 60">
+                    <Rect x="12" y="20" width="76" height="24" rx="6" fill="#2c2c29" />
+                    {draft.damages
+                      .filter((d) => d.confirmedByInspector !== false)
                       .map((d) => (
                         <React.Fragment key={d.id}>
                           <Rect
@@ -367,56 +377,103 @@ export default function App() {
                             stroke="#e5600a"
                             strokeWidth="0.9"
                           />
-                          <SvgText
-                            x={d.bbox.x}
-                            y={Math.max(6, d.bbox.y * 0.6 - 2)}
-                            fill="#f5f5f3"
-                            fontSize="4"
-                          >
-                            {`${d.type} ${Math.round(d.confidence * 100)}%`}
+                          <SvgText x={d.bbox.x} y={d.bbox.y * 0.6 - 1} fill="#f5f5f3" fontSize="3">
+                            {d.type}
                           </SvgText>
                         </React.Fragment>
                       ))}
                   </Svg>
                 </View>
 
-                {damages.map((d) => (
-                  <TouchableOpacity
-                    key={d.id}
-                    style={styles.damageRow}
-                    onPress={() =>
-                      setDamages((prev) =>
-                        prev.map((x) =>
-                          x.id === d.id ? { ...x, confirmedByInspector: !x.confirmedByInspector } : x
-                        )
-                      )
-                    }
-                  >
-                    <Text style={styles.damageLabel}>
-                      {d.confirmedByInspector ? '✓' : '✕'} [{d.type}] {d.panel} ({Math.round(d.confidence * 100)}%)
-                    </Text>
-                    <Text style={styles.damageDeduct}>-£{d.estimatedDeductionGbp}</Text>
-                  </TouchableOpacity>
+                {draft.damages.map((d) => (
+                  <View key={d.id} style={styles.damageRow}>
+                    <View style={styles.headerText}>
+                      <Text style={[styles.damageLabel, d.confirmedByInspector === false && styles.struck]}>
+                        {d.type} · {d.panel}
+                      </Text>
+                      <Text style={styles.damageDeduct}>
+                        −£{d.estimatedDeductionGbp} ·{' '}
+                        {d.source === 'MANUAL' ? 'manual' : `${Math.round(d.confidence * 100)}%`}
+                        {d.confirmedByInspector === null ? ' · awaiting review' : ''}
+                      </Text>
+                    </View>
+                    <TouchableOpacity style={styles.choice} onPress={() => confirmDamage(d.id, true)}>
+                      <Text style={d.confirmedByInspector ? styles.helper : styles.label}>✓</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={styles.choice} onPress={() => confirmDamage(d.id, false)}>
+                      <Text style={d.confirmedByInspector === false ? styles.helperErr : styles.label}>✕</Text>
+                    </TouchableOpacity>
+                  </View>
                 ))}
 
-                <TouchableOpacity
-                  style={styles.secondaryBtn}
-                  onPress={() => setPlateBlur((p) => !p)}
-                >
-                  <Text style={styles.secondaryBtnText}>
-                    GDPR Face & Plate Blur (REQ-4.7): {plateBlur ? 'ENABLED' : 'OFF'}
-                  </Text>
-                </TouchableOpacity>
-
-                <View style={styles.valuationBox}>
-                  <Text style={styles.label}>Live Suggested Valuation (REQ-5.4)</Text>
-                  <Text style={styles.priceValue}>£{estimatedPriceGbp.toLocaleString()}</Text>
+                <TextInput
+                  style={styles.input}
+                  value={manualPanel}
+                  onChangeText={setManualPanel}
+                  placeholder="Manual damage: panel name"
+                  placeholderTextColor="#6f6f69"
+                />
+                <View style={styles.stepBar}>
+                  <TouchableOpacity
+                    style={styles.stepTab}
+                    onPress={() => {
+                      const index = MANDATORY_ANGLES.findIndex((a) => a.id === manualAngle);
+                      setManualAngle(MANDATORY_ANGLES[(index + 1) % MANDATORY_ANGLES.length].id);
+                    }}
+                  >
+                    <Text style={styles.stepTabText}>{manualAngle}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.stepTab}
+                    onPress={() => {
+                      const index = DAMAGE_TYPES.findIndex((t) => t.id === manualType);
+                      setManualType(DAMAGE_TYPES[(index + 1) % DAMAGE_TYPES.length].id);
+                    }}
+                  >
+                    <Text style={styles.stepTabText}>{manualType}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.stepTab} onPress={addManualDamage}>
+                    <Text style={styles.stepTabTextActive}>+ Add</Text>
+                  </TouchableOpacity>
                 </View>
 
-                <TouchableOpacity style={styles.primaryBtn} onPress={handleFinalizeReport} disabled={busy}>
-                  <Text style={styles.primaryBtnText}>
-                    {busy ? 'Syncing Inspection…' : 'Confirm & Publish Inspection Report ✓'}
-                  </Text>
+                <Text style={styles.sectionTitle}>Condition checklist</Text>
+                {CHECKLIST_ITEMS.map((item) => {
+                  const entry = draft.checklist[item.id];
+                  const set = (patch: Partial<typeof entry>) =>
+                    update({ checklist: { ...draft.checklist, [item.id]: { ...entry, ...patch } } });
+                  return (
+                    <View key={item.id}>
+                      <TouchableOpacity style={styles.damageRow} onPress={() => set({ status: NEXT_STATUS[entry.status] })}>
+                        <Text style={styles.damageLabel}>{item.label}</Text>
+                        <Text style={entry.status === 'OK' ? styles.helper : styles.damageDeduct}>{entry.status}</Text>
+                      </TouchableOpacity>
+                      {entry.status !== 'OK' && (
+                        <TextInput
+                          style={styles.input}
+                          value={entry.note}
+                          maxLength={300}
+                          onChangeText={(note) => set({ note })}
+                          placeholder={`${item.label} note`}
+                          placeholderTextColor="#6f6f69"
+                        />
+                      )}
+                    </View>
+                  );
+                })}
+
+                <View style={styles.valuationBox}>
+                  <Text style={styles.label}>Suggested valuation (from the server)</Text>
+                  <Text style={styles.priceValue}>{price === null ? '—' : `£${price.toLocaleString()}`}</Text>
+                </View>
+
+                {blocker && <Text style={styles.helperErr}>{blocker}</Text>}
+                <TouchableOpacity
+                  style={[styles.primaryBtn, (busy || Boolean(blocker)) && styles.btnDisabled]}
+                  onPress={handleFinalize}
+                  disabled={busy || Boolean(blocker)}
+                >
+                  <Text style={styles.primaryBtnText}>{busy ? 'Publishing…' : 'Confirm and publish report ✓'}</Text>
                 </TouchableOpacity>
               </View>
             )}
@@ -428,6 +485,9 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
+  headerText: { flex: 1 },
+  struck: { textDecorationLine: 'line-through', opacity: 0.6 },
+  choice: { minWidth: 40, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   safe: { flex: 1, backgroundColor: '#121211' },
   container: { padding: 16, gap: 12 },
   headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },

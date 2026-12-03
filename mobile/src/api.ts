@@ -1,190 +1,246 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { DamageDetection, DecodedVin, PhotoAngle, QueuedChunkJob } from './types';
+import * as FileSystem from 'expo-file-system';
+import * as SecureStore from 'expo-secure-store';
+import { Checklist, DamageDetection, DecodedVin, PhotoJob, UploadTicket, VehicleSpec } from './types';
 
-const OFFLINE_QUEUE_KEY = '@drivehub/offline_upload_queue_v1';
+const SESSION_KEY = 'drivehub.session';
+
+export interface Session {
+  baseUrl: string;
+  token: string;
+  refreshToken: string;
+  label: string;
+}
+
+export interface Analysis {
+  modelVersion?: string;
+  inferenceTimeSec?: number;
+  quality?: { passed: boolean; warnings?: string[] };
+  damages?: DamageDetection[];
+}
+
+declare const atob: (data: string) => string;
+
+/** The server said no; retrying the same request will not help */
+export class ApiError extends Error {
+  constructor(message: string, public status: number) {
+    super(message);
+  }
+}
+
+async function read<T>(res: Response, fallback: string): Promise<T> {
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new ApiError(data?.error ?? data?.message ?? `${fallback} (${res.status})`, res.status);
+  }
+  return data as T;
+}
 
 export class DriveHubMobileClient {
-  public baseUrl: string;
-  public token: string | null = null;
+  private refreshing: Promise<boolean> | null = null;
 
-  constructor(baseUrl = 'http://10.0.2.2:8000') {
-    this.baseUrl = baseUrl.replace(/\/+$/, '');
+  constructor(public session: Session | null = null, private onSessionLost: () => void = () => {}) {}
+
+  static async restore(): Promise<Session | null> {
+    const raw = await SecureStore.getItemAsync(SESSION_KEY);
+    return raw ? (JSON.parse(raw) as Session) : null;
   }
 
-  private headers(): Record<string, string> {
-    const h: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (this.token) {
-      h.Authorization = `Bearer ${this.token}`;
-    }
-    return h;
+  private async store(session: Session | null) {
+    this.session = session;
+    if (session) await SecureStore.setItemAsync(SESSION_KEY, JSON.stringify(session));
+    else await SecureStore.deleteItemAsync(SESSION_KEY);
   }
 
-  async login(email: string, password: string): Promise<{ token: string; fullName: string; tenantName: string }> {
-    const res = await fetch(`${this.baseUrl}/api/auth/login`, {
+  async login(baseUrl: string, email: string, password: string): Promise<Session> {
+    const url = baseUrl.replace(/\/+$/, '');
+    const res = await fetch(`${url}/api/auth/login`, {
       method: 'POST',
-      headers: this.headers(),
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ email, password }),
     });
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data?.error ?? 'Authentication failed');
-    }
-    this.token = data.token;
-    return {
+    const data = await read<{ token: string; refreshToken: string; user: { fullName: string; tenantName: string } }>(
+      res,
+      'Sign-in failed'
+    );
+    const session = {
+      baseUrl: url,
       token: data.token,
-      fullName: data.user?.fullName ?? 'Inspector',
-      tenantName: data.user?.tenantName ?? 'Verified Gallery',
+      refreshToken: data.refreshToken,
+      label: `${data.user.fullName} · ${data.user.tenantName}`,
     };
+    await this.store(session);
+    return session;
+  }
+
+  async logout(): Promise<void> {
+    const current = this.session;
+    await this.store(null);
+    if (!current) return;
+    await fetch(`${current.baseUrl}/api/auth/logout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ refreshToken: current.refreshToken }),
+    }).catch(() => undefined);
+  }
+
+  /** Refresh tokens rotate, so parallel callers share one renewal */
+  private renew(): Promise<boolean> {
+    this.refreshing ??= (async () => {
+      const current = this.session;
+      if (!current) return false;
+      const res = await fetch(`${current.baseUrl}/api/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ refreshToken: current.refreshToken }),
+      });
+      if (res.status === 401 || res.status === 403) {
+        await this.store(null);
+        this.onSessionLost();
+        return false;
+      }
+      const data = await read<{ token: string; refreshToken: string }>(res, 'Session renewal failed');
+      await this.store({ ...current, token: data.token, refreshToken: data.refreshToken });
+      return true;
+    })().finally(() => {
+      this.refreshing = null;
+    });
+    return this.refreshing;
+  }
+
+  private async request<T>(path: string, init: { method?: string; json?: unknown; form?: FormData } = {}): Promise<T> {
+    const send = () => {
+      if (!this.session) throw new ApiError('Please sign in again.', 401);
+      const headers: Record<string, string> = {
+        Accept: 'application/json',
+        Authorization: `Bearer ${this.session.token}`,
+      };
+      if (init.json !== undefined) headers['Content-Type'] = 'application/json';
+      return fetch(`${this.session.baseUrl}${path}`, {
+        method: init.method ?? 'GET',
+        headers,
+        body: init.form ?? (init.json !== undefined ? JSON.stringify(init.json) : undefined),
+      });
+    };
+    let res = await send();
+    if (res.status === 401 && (await this.renew())) res = await send();
+    return read<T>(res, 'Request failed');
   }
 
   async decodeVin(vin: string): Promise<DecodedVin> {
-    const res = await fetch(`${this.baseUrl}/api/vin/${encodeURIComponent(vin)}`, {
-      headers: this.headers(),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data?.error ?? 'VIN decode failed');
-    }
-    return data.decoded as DecodedVin;
+    return (await this.request<{ decoded: DecodedVin }>(`/api/vin/${encodeURIComponent(vin)}`)).decoded;
   }
 
-  async enqueueOfflineCapture(job: QueuedChunkJob): Promise<QueuedChunkJob[]> {
-    const existingRaw = await AsyncStorage.getItem(OFFLINE_QUEUE_KEY);
-    const list: QueuedChunkJob[] = existingRaw ? JSON.parse(existingRaw) : [];
-    const updated = [...list.filter((j) => j.angle !== job.angle), job];
-    await AsyncStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(updated));
-    return updated;
-  }
-
-  async getOfflineQueue(): Promise<QueuedChunkJob[]> {
-    const raw = await AsyncStorage.getItem(OFFLINE_QUEUE_KEY);
-    return raw ? JSON.parse(raw) : [];
+  async registerVehicle(vin: string, spec: VehicleSpec, mileageKm: number, notes: string) {
+    return (
+      await this.request<{ vehicle: { id: string; status: string } }>('/api/vehicles', {
+        method: 'POST',
+        json: { ...spec, year: Number(spec.year), engine: spec.engine || undefined, vin, mileageKm, notes },
+      })
+    ).vehicle;
   }
 
   /**
-   * Resumable multipart chunk upload (REQ-3.2, REQ-3.3, NFR-SEC6).
-   * Queries /status before transmitting remaining chunks so interrupted yard uploads resume cleanly.
+   * REQ-3.2 / REQ-3.3: sends the stored file as signed binary chunks. With the ticket of an
+   * interrupted attempt only the missing chunks are sent.
    */
-  async uploadCaptureResumable(
-    angle: PhotoAngle,
-    fileName: string,
-    dataBase64: string,
-    onChunkProgress?: (done: number, total: number) => void
-  ): Promise<string> {
-    const sliceChars = 64 * 1024;
-    const totalChunks = Math.max(1, Math.ceil(dataBase64.length / sliceChars));
-    const approxBytes = Math.max(512, Math.floor((dataBase64.length * 3) / 4));
+  async uploadPhoto(
+    job: PhotoJob,
+    vehicleId: string,
+    onTicket: (ticket: UploadTicket) => void,
+    onProgress: (fraction: number) => void
+  ): Promise<void> {
+    let ticket = job.ticket;
+    let received = new Set<number>();
 
-    const initRes = await fetch(`${this.baseUrl}/api/uploads/init`, {
-      method: 'POST',
-      headers: this.headers(),
-      body: JSON.stringify({
-        angle,
-        fileName,
-        mimeType: 'image/jpeg',
-        totalBytes: approxBytes,
-        totalChunks,
-      }),
-    });
-    const initJson = await initRes.json();
-    if (!initRes.ok) {
-      throw new Error(initJson?.error ?? 'Failed to initialize upload session');
-    }
-
-    const sessionId: string = initJson.session.id;
-    const statusRes = await fetch(`${this.baseUrl}/api/uploads/${sessionId}/status`, {
-      headers: this.headers(),
-    });
-    const statusJson = await statusRes.json();
-    const received = new Set<number>(statusJson?.session?.receivedChunks ?? []);
-
-    for (let idx = 0; idx < totalChunks; idx += 1) {
-      if (!received.has(idx)) {
-        const part = dataBase64.slice(idx * sliceChars, (idx + 1) * sliceChars);
-        const patchRes = await fetch(`${this.baseUrl}/api/uploads/${sessionId}/chunk`, {
-          method: 'PATCH',
-          headers: this.headers(),
-          body: JSON.stringify({ chunkIndex: idx, dataBase64: part }),
-        });
-        if (!patchRes.ok) {
-          throw new Error(`Chunk ${idx + 1}/${totalChunks} interrupted`);
-        }
-      }
-      onChunkProgress?.(idx + 1, totalChunks);
-    }
-
-    const completeRes = await fetch(`${this.baseUrl}/api/uploads/${sessionId}/complete`, {
-      method: 'POST',
-      headers: this.headers(),
-    });
-    const completeJson = await completeRes.json();
-    if (!completeRes.ok) {
-      throw new Error(completeJson?.error ?? 'Upload completion failed');
-    }
-    return completeJson.asset.id as string;
-  }
-
-  async flushOfflineQueue(onProgress?: (remaining: number) => void): Promise<number> {
-    const queue = await this.getOfflineQueue();
-    let synced = 0;
-    const remaining: QueuedChunkJob[] = [];
-
-    for (const job of queue) {
+    if (ticket) {
       try {
-        await this.uploadCaptureResumable(job.angle, job.fileName, job.dataBase64);
-        synced += 1;
-      } catch {
-        remaining.push(job);
+        const status = await this.request<{ confirmedChunks: number[]; expiresAt: string }>(
+          `/api/uploads/${ticket.uploadId}/status`
+        );
+        if (new Date(status.expiresAt).getTime() <= Date.now()) ticket = undefined;
+        else received = new Set(status.confirmedChunks);
+      } catch (err) {
+        if (!(err instanceof ApiError)) throw err;
+        ticket = undefined;
       }
-      onProgress?.(remaining.length);
     }
 
-    await AsyncStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(remaining));
-    return synced;
+    if (!ticket) {
+      ticket = await this.request<UploadTicket>('/api/uploads/init', {
+        method: 'POST',
+        json: {
+          vehicleId,
+          angle: job.angle,
+          fileName: `${job.angle}.jpg`,
+          mimeType: 'image/jpeg',
+          totalBytes: job.sizeBytes,
+          chunkSizeBytes: 524288,
+          capturedAt: job.capturedAt,
+          latitude: job.latitude,
+          longitude: job.longitude,
+          accuracy: job.accuracy,
+        },
+      });
+      onTicket(ticket);
+    }
+
+    for (let idx = 0; idx < ticket.chunkUrls.length; idx += 1) {
+      if (!received.has(idx)) {
+        const position = idx * ticket.chunkSizeBytes;
+        const encoded = await FileSystem.readAsStringAsync(job.uri, {
+          encoding: FileSystem.EncodingType.Base64,
+          position,
+          length: Math.min(ticket.chunkSizeBytes, job.sizeBytes - position),
+        });
+        const binary = atob(encoded);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+
+        const res = await fetch(`${this.session?.baseUrl}${ticket.chunkUrls[idx]}`, {
+          method: 'PUT',
+          headers: { Accept: 'application/json', 'Content-Type': 'application/octet-stream' },
+          body: bytes as unknown as string,
+        });
+        await read(res, `Chunk ${idx + 1} failed`);
+      }
+      onProgress((idx + 1) / ticket.chunkUrls.length);
+    }
+
+    await this.request(`/api/uploads/${ticket.uploadId}/complete`, { method: 'POST' });
   }
 
-  async finalizeInspection(payload: {
-    decoded: DecodedVin;
+  analyzePhoto(job: PhotoJob, vehicleId: string, plateBlur: boolean): Promise<Analysis> {
+    const form = new FormData();
+    // React Native's FormData takes a file reference rather than a Blob
+    form.append('file', { uri: job.uri, name: `${job.angle}.jpg`, type: 'image/jpeg' } as unknown as string);
+    form.append('angle', job.angle);
+    form.append('vehicleId', vehicleId);
+    form.append('plateBlur', plateBlur ? 'true' : 'false');
+    return this.request<Analysis>('/api/inspections/analyze-photo', { method: 'POST', form });
+  }
+
+  async previewValuation(spec: VehicleSpec, mileageKm: number, damages: DamageDetection[]): Promise<number> {
+    const res = await this.request<{ valuation: { suggestedPrice: number } }>('/api/valuations/preview', {
+      method: 'POST',
+      json: { make: spec.make, year: Number(spec.year), mileageKm, damages },
+    });
+    return res.valuation.suggestedPrice;
+  }
+
+  async completeInspection(payload: {
+    vehicleId: string;
     mileageKm: number;
     notes: string;
     plateBlurEnabled: boolean;
     inferenceTimeSec: number;
+    modelVersion?: string;
+    checklist: Checklist;
     damages: DamageDetection[];
-  }): Promise<{ vehicleId: string; suggestedPrice: number }> {
-    const regRes = await fetch(`${this.baseUrl}/api/vehicles`, {
-      method: 'POST',
-      headers: this.headers(),
-      body: JSON.stringify({
-        ...payload.decoded,
-        mileageKm: payload.mileageKm,
-        notes: payload.notes,
-      }),
-    });
-    const regJson = await regRes.json();
-    if (!regRes.ok) {
-      throw new Error(regJson?.error ?? 'Vehicle registration failed');
-    }
-
-    const compRes = await fetch(`${this.baseUrl}/api/inspections/complete`, {
-      method: 'POST',
-      headers: this.headers(),
-      body: JSON.stringify({
-        vehicleId: regJson.vehicle.id,
-        notes: payload.notes,
-        plateBlurEnabled: payload.plateBlurEnabled,
-        inferenceTimeSec: payload.inferenceTimeSec,
-        checklist: { tyres: 'OK', lights: 'OK', interior: 'OK', engineBay: 'OK' },
-        damages: payload.damages,
-      }),
-    });
-    const compJson = await compRes.json();
-    if (!compRes.ok) {
-      throw new Error(compJson?.error ?? 'Inspection completion failed');
-    }
-
-    return {
-      vehicleId: regJson.vehicle.id,
-      suggestedPrice: compJson.vehicle?.valuation?.suggestedPrice ?? 14500,
-    };
+  }): Promise<number> {
+    const res = await this.request<{ vehicle: { valuation?: { suggestedPrice: number } } }>(
+      '/api/inspections/complete',
+      { method: 'POST', json: payload }
+    );
+    return res.vehicle.valuation?.suggestedPrice ?? 0;
   }
 }

@@ -12,6 +12,21 @@
     },
     "android": {
       "package": "org.emu.cmse473.drivehub"
-    }
+    },
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "DriveHub records where each inspection photo was taken."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "DriveHub uses the camera to photograph vehicles."
+        }
+      ],
+      "expo-secure-store"
+    ]
   }
 }
