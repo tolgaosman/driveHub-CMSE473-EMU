@@ -56,7 +56,7 @@ const AlloyWheel: React.FC<{ cx: number; cy: number; rx?: number; ry?: number; u
       <circle cx={cx} cy={cy} r={rotorR} fill="#2d2d2b" stroke="#52504a" strokeWidth="1" />
       <path
         d={`M ${cx - rotorR * 0.88} ${cy - 7} Q ${cx - rotorR * 1.02} ${cy} ${cx - rotorR * 0.88} ${cy + 8} L ${cx - rotorR * 0.56} ${cy + 6} Q ${cx - rotorR * 0.64} ${cy} ${cx - rotorR * 0.56} ${cy - 5} Z`}
-        fill="#e5600a"
+        fill="#0ea5e9"
         opacity="0.92"
       />
       {angles.map((deg) => {
@@ -87,7 +87,7 @@ const AlloyWheel: React.FC<{ cx: number; cy: number; rx?: number; ry?: number; u
         );
       })}
       <circle cx={cx} cy={cy} r={hubR} fill="#252523" stroke="#d6d3cb" strokeWidth="1.5" />
-      <circle cx={cx} cy={cy} r={2.6} fill="#e5600a" />
+      <circle cx={cx} cy={cy} r={2.6} fill="#38bdf8" />
     </g>
   );
 };
@@ -189,7 +189,7 @@ export const VehicleStage: React.FC<VehicleStageProps> = ({
         {scanning && (
           <div className="animate-scan-beam pointer-events-none absolute inset-x-0 z-20 flex flex-col">
             <div className="h-14 w-full bg-gradient-to-b from-transparent via-[var(--brand)]/10 to-[var(--brand)]/25" />
-            <div className="h-[2px] w-full bg-[var(--brand)] shadow-[0_0_12px_2px_rgba(229,96,10,0.65)]" />
+            <div className="h-[2px] w-full bg-[var(--brand)] shadow-[0_0_12px_2px_rgba(56,189,248,0.65)]" />
           </div>
         )}
 
@@ -200,8 +200,8 @@ export const VehicleStage: React.FC<VehicleStageProps> = ({
             {/* Tiny top-down car */}
             <rect x="14" y="10" width="8" height="16" rx="3" fill="#475569" stroke="#94a3b8" strokeWidth="0.8" />
             {/* Camera beam line & dot */}
-            <line x1={camDotX} y1={camDotY} x2="18" y2="18" stroke="#e5600a" strokeWidth="1.2" opacity="0.7" />
-            <circle cx={camDotX} cy={camDotY} r="2.8" fill="#e5600a" />
+            <line x1={camDotX} y1={camDotY} x2="18" y2="18" stroke="#38bdf8" strokeWidth="1.2" opacity="0.7" />
+            <circle cx={camDotX} cy={camDotY} r="2.8" fill="#38bdf8" />
           </svg>
           <div className="font-mono-num leading-tight">
             <div className="text-[10px] font-semibold text-[var(--brand)]">{meta.cam}</div>
@@ -263,8 +263,8 @@ export const VehicleStage: React.FC<VehicleStageProps> = ({
               <stop offset="100%" stopColor="#000000" stopOpacity="0" />
             </radialGradient>
             <radialGradient id={`drlGlow-${uid}`} cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stopColor="#fff7ed" stopOpacity="0.7" />
-              <stop offset="100%" stopColor="#f97316" stopOpacity="0" />
+              <stop offset="0%" stopColor="#e0f2fe" stopOpacity="0.7" />
+              <stop offset="100%" stopColor="#38bdf8" stopOpacity="0" />
             </radialGradient>
           </defs>
 

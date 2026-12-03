@@ -29,16 +29,16 @@
     --border-subtle: #2d2d2a;
     --border-strong: #3e3d38;
 
-    /* Brand (single accent) */
-    --brand: #e5600a;
-    --brand-hover: #f9771f;
-    --brand-subtle: #33210f;
+    /* Brand (single accent — sky blue) */
+    --brand: #0ea5e9;
+    --brand-hover: #38bdf8;
+    --brand-subtle: #0c2438;
     --brand-ink: #ffffff;
 
     --navy: #242421;
 
     /* Accents & lines */
-    --brand-text: #ff9a57;
+    --brand-text: #38bdf8;
     --border-hover: #57554d;
     --ink-disabled: #55534d;
     --bar-muted: #55534c;
@@ -46,7 +46,7 @@
     --warning-line: #4c3a17;
     --danger-line: #55261f;
     --info-line: #243a59;
-    --brand-line: #59331a;
+    --brand-line: #164e78;
 
     /* Status */
     --success: #5fc98c;
@@ -138,7 +138,7 @@
   }
 
   ::selection {
-    background: #6b3a17;
+    background: #154569;
     color: var(--ink-primary);
   }
 }

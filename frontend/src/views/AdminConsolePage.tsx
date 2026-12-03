@@ -5,6 +5,8 @@ import { Search, ShieldAlert } from 'lucide-react';
 import { AuditLogEntry, Tenant } from '@shared/contracts';
 import { useApp } from '@/context/AppContext';
 import { apiFetch } from '@/lib/api';
+import { AdminTools } from '@/components/admin/AdminTools';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Badge, Button, PageHeader, Panel, inputClass } from '@/components/ui/primitives';
 
 export const AdminConsolePage: React.FC = () => {
@@ -13,6 +15,8 @@ export const AdminConsolePage: React.FC = () => {
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [openApi, setOpenApi] = useState<Record<string, unknown> | null>(null);
   const [logFilter, setLogFilter] = useState('');
+  const [suspending, setSuspending] = useState<Tenant | null>(null);
+  const closeDialog = useCallback(() => setSuspending(null), []);
 
   const loadData = useCallback(async () => {
     if (!token) return;
@@ -59,7 +63,7 @@ export const AdminConsolePage: React.FC = () => {
   const tr = lang === 'tr';
 
   return (
-    <div className="flex flex-col gap-3 lg:h-full">
+    <div className="flex flex-col gap-3">
       <PageHeader
         title={tr ? 'Yönetim ve denetim' : 'Admin & audit'}
         description={
@@ -112,7 +116,7 @@ export const AdminConsolePage: React.FC = () => {
                         <Button size="sm" onClick={() => toggleTenantField(t.id, 'verifiedDealer')}>
                           KYC
                         </Button>
-                        <Button size="sm" variant="danger" onClick={() => toggleTenantField(t.id, 'isActive')}>
+                        <Button size="sm" variant="danger" onClick={() => (t.isActive ? setSuspending(t) : toggleTenantField(t.id, 'isActive'))}>
                           {t.isActive ? (tr ? 'Askıya al' : 'Suspend') : tr ? 'Etkinleştir' : 'Activate'}
                         </Button>
                       </div>
@@ -125,7 +129,21 @@ export const AdminConsolePage: React.FC = () => {
         </div>
       </Panel>
 
-      <div className="grid grid-cols-1 gap-3 lg:min-h-[12rem] lg:flex-1 lg:grid-cols-12 lg:grid-rows-[minmax(0,1fr)]">
+      <AdminTools onChanged={loadData} />
+
+      <ConfirmDialog
+        open={suspending !== null}
+        title={tr ? 'Galeri askıya alınsın mı?' : 'Suspend this gallery?'}
+        message={suspending && `${suspending.name} · ${tr ? 'tüm kullanıcıları erişimi hemen kaybeder.' : 'all of its users lose access immediately.'}`}
+        confirmLabel={tr ? 'Askıya al' : 'Suspend'}
+        onConfirm={() => {
+          if (suspending) toggleTenantField(suspending.id, 'isActive');
+          setSuspending(null);
+        }}
+        onCancel={closeDialog}
+      />
+
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
         <Panel
           className="lg:col-span-7"
           title={tr ? 'Denetim kaydı' : 'Audit log'}
@@ -143,7 +161,7 @@ export const AdminConsolePage: React.FC = () => {
               />
             </div>
           }
-          bodyClassName="max-h-96 min-h-0 flex-1 overflow-y-auto lg:max-h-none"
+          bodyClassName="max-h-96 min-h-0 overflow-y-auto"
         >
           {filteredLogs.length === 0 ? (
             <p className="px-5 py-10 text-center text-xs text-[var(--ink-muted)]">
@@ -181,7 +199,7 @@ export const AdminConsolePage: React.FC = () => {
           meta="/api/openapi.json · STD-5"
           bodyClassName="flex min-h-0 flex-1 flex-col"
         >
-          <pre className="max-h-96 min-h-0 flex-1 overflow-auto lg:max-h-none bg-[var(--bg-surface-subtle)] p-4 font-mono-num text-[11px] leading-relaxed text-[var(--ink-secondary)]">
+          <pre className="max-h-96 min-h-0 overflow-auto bg-[var(--bg-surface-subtle)] p-4 font-mono-num text-[11px] leading-relaxed text-[var(--ink-secondary)]">
             {openApi ? JSON.stringify(openApi, null, 2) : tr ? 'Şema yükleniyor…' : 'Loading schema…'}
           </pre>
         </Panel>

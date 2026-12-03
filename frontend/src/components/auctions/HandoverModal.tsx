@@ -120,7 +120,7 @@ export const HandoverModal: React.FC<HandoverModalProps> = ({
               <div className="flex items-start justify-between border-b-2 border-[var(--ink-primary)] pb-4">
                 <div>
                   <div className="text-2xl font-semibold tracking-tight text-[var(--ink-primary)]">
-                    Drive<span className="text-[var(--brand)]">Hub</span>
+                    Drive<span className="text-[var(--brand-text)]">Hub</span>
                   </div>
                   <div className="text-xs text-[var(--ink-muted)]">
                     B2B Wholesale Vehicle Settlement &amp; Inspection Hand-Over Record

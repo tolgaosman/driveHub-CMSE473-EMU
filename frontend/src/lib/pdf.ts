@@ -37,12 +37,12 @@ export function downloadSimplePdf(doc: PdfDocumentInput): void {
   // A4: 595 x 842 pt
   // Dark header banner
   cmds.push('0.10 0.10 0.10 rg 0 752 595 90 re f');
-  // Copper accent bar under header
-  cmds.push('0.90 0.38 0.04 rg 0 748 595 4 re f');
+  // Sky-blue accent bar under header
+  cmds.push('0.05 0.65 0.91 rg 0 748 595 4 re f');
 
   // Brand + Title inside banner
   cmds.push(`BT /F2 20 Tf 1 1 1 rg 42 802 Td (DriveHub) Tj ET`);
-  cmds.push(`BT /F2 13 Tf 0.96 0.56 0.25 rg 42 780 Td (${sanitizePdfText(doc.title)}) Tj ET`);
+  cmds.push(`BT /F2 13 Tf 0.22 0.74 0.97 rg 42 780 Td (${sanitizePdfText(doc.title)}) Tj ET`);
   cmds.push(`BT /F1 9 Tf 0.78 0.78 0.76 rg 42 764 Td (${sanitizePdfText(doc.subtitle)}) Tj ET`);
 
   if (doc.badge) {
@@ -54,9 +54,9 @@ export function downloadSimplePdf(doc: PdfDocumentInput): void {
   // Optional highlight box (e.g., Final Settled Price)
   if (doc.highlightLabel && doc.highlightValue) {
     cmds.push(`0.96 0.96 0.95 rg 42 ${y - 44} 511 54 re f`);
-    cmds.push(`0.90 0.38 0.04 rg 42 ${y - 44} 4 54 re f`);
+    cmds.push(`0.05 0.65 0.91 rg 42 ${y - 44} 4 54 re f`);
     cmds.push(`BT /F1 9 Tf 0.42 0.42 0.40 rg 58 ${y - 8} Td (${sanitizePdfText(doc.highlightLabel)}) Tj ET`);
-    cmds.push(`BT /F2 20 Tf 0.90 0.38 0.04 rg 58 ${y - 32} Td (${sanitizePdfText(doc.highlightValue)}) Tj ET`);
+    cmds.push(`BT /F2 20 Tf 0.05 0.65 0.91 rg 58 ${y - 32} Td (${sanitizePdfText(doc.highlightValue)}) Tj ET`);
     y -= 72;
   }
 

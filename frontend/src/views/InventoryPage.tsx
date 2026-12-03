@@ -12,6 +12,16 @@ import { VehicleDetailDrawer } from '@/components/vehicles/VehicleDetailDrawer';
 import { Select } from '@/components/ui/Select';
 import { Badge, Button, Field, PageHeader, buttonClass, inputClass } from '@/components/ui/primitives';
 
+interface InventoryStats {
+  vehiclesInStock: number;
+  awaitingReview: number;
+  liveAuctions: number;
+  scheduledAuctions: number;
+  nextAuctionAt: string | null;
+  inspections: number;
+  avgAiInferenceSec: number;
+}
+
 const FILTER_STATUSES: VehicleStatus[] = ['IN_STOCK', 'IN_AUCTION', 'AWAITING_REVIEW', 'ANALYZING', 'SOLD'];
 
 export const InventoryPage: React.FC = () => {
@@ -21,6 +31,9 @@ export const InventoryPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [makeFilter, setMakeFilter] = useState<string>('ALL');
+  const [yearFrom, setYearFrom] = useState<string>('ALL');
+  const [yearTo, setYearTo] = useState<string>('ALL');
+  const [stats, setStats] = useState<InventoryStats | null>(null);
   const [selectedVehicle, setSelectedVehicle] = useState<Vehicle | null>(null);
   const [registerOpen, setRegisterOpen] = useState(false);
   const tr = lang === 'tr';
@@ -47,6 +60,16 @@ export const InventoryPage: React.FC = () => {
     loadVehicles();
   }, [loadVehicles, dataVersion]);
 
+  // REQ-8.2: KPI cards come from the same computed report as the Reports page
+  useEffect(() => {
+    if (!token) return;
+    apiFetch<{ kpis: InventoryStats }>('/api/reports/summary', { token })
+      .then((res) => setStats(res.kpis))
+      .catch(() => {});
+  }, [token, dataVersion]);
+
+  const years = useMemo(() => Array.from(new Set(vehicles.map((v) => v.year))).sort((a, b) => b - a), [vehicles]);
+
   const makes = useMemo(() => Array.from(new Set(vehicles.map((v) => v.make))).sort(), [vehicles]);
 
   const filtered = useMemo(() => {
@@ -54,12 +77,14 @@ export const InventoryPage: React.FC = () => {
     return vehicles.filter((v) => {
       if (statusFilter !== 'ALL' && v.status !== statusFilter) return false;
       if (makeFilter !== 'ALL' && v.make !== makeFilter) return false;
+      if (yearFrom !== 'ALL' && v.year < Number(yearFrom)) return false;
+      if (yearTo !== 'ALL' && v.year > Number(yearTo)) return false;
       if (q && !v.vin.toLowerCase().includes(q) && !`${v.make} ${v.model}`.toLowerCase().includes(q)) {
         return false;
       }
       return true;
     });
-  }, [vehicles, search, statusFilter, makeFilter]);
+  }, [vehicles, search, statusFilter, makeFilter, yearFrom, yearTo]);
 
   const decodedPreview = useMemo(() => decodeVinDeterministic(newVin), [newVin]);
   const vinValidation = useMemo(() => validateIso3779Vin(newVin), [newVin]);
@@ -92,28 +117,31 @@ export const InventoryPage: React.FC = () => {
     }
   };
 
+  const dash = (n: number | undefined) => (n === undefined ? '—' : String(n));
   const kpis = [
     {
       label: tr ? 'Stoktaki araçlar' : 'Vehicles in stock',
-      value: String(57 + vehicles.length),
-      note: tr ? 'bu hafta +5' : '+5 this week',
-      tone: 'text-[var(--success)]',
+      value: dash(stats?.vehiclesInStock),
+      note: stats ? `${stats.inspections} ${tr ? 'ekspertiz (6 ay)' : 'inspections (6 months)'}` : '',
+      tone: 'text-[var(--ink-muted)]',
     },
     {
       label: tr ? 'Ekspertiz onayı bekleyen' : 'Awaiting inspection review',
-      value: String(6 + vehicles.filter((v) => v.status === 'AWAITING_REVIEW').length),
-      note: tr ? '2 tanesi 24 saatten eski' : '2 older than 24 h',
-      tone: 'text-[var(--warning)]',
+      value: dash(stats?.awaitingReview),
+      note: tr ? 'yönetici onayı' : 'manager review',
+      tone: stats?.awaitingReview ? 'text-[var(--warning)]' : 'text-[var(--ink-muted)]',
     },
     {
       label: tr ? 'Canlı / planlı ihale' : 'Live / scheduled auctions',
-      value: '3 / 5',
-      note: tr ? 'sıradaki 14:00' : 'next starts 14:00',
+      value: stats ? `${stats.liveAuctions} / ${stats.scheduledAuctions}` : '—',
+      note: stats?.nextAuctionAt
+        ? `${tr ? 'sıradaki' : 'next'} ${new Date(stats.nextAuctionAt).toLocaleString(tr ? 'tr-TR' : 'en-GB', { dateStyle: 'short', timeStyle: 'short' })}`
+        : tr ? 'planlı ihale yok' : 'nothing scheduled',
       tone: 'text-[var(--ink-muted)]',
     },
     {
       label: tr ? 'Ort. hasar tespiti' : 'Avg. damage detection',
-      value: '2.8 s',
+      value: stats ? `${stats.avgAiInferenceSec} s` : '—',
       note: tr ? 'hedef ≤ 4.0 s' : 'target ≤ 4.0 s',
       tone: 'text-[var(--ink-muted)]',
     },
@@ -193,6 +221,22 @@ export const InventoryPage: React.FC = () => {
               { value: 'ALL', label: t(lang, 'allMakes') },
               ...makes.map((m) => ({ value: m, label: m })),
             ]}
+          />
+          <Select<string>
+            value={yearFrom}
+            onChange={setYearFrom}
+            ariaLabel={tr ? 'En eski model yılı' : 'Year from'}
+            align="end"
+            className="w-32"
+            options={[{ value: 'ALL', label: tr ? 'Yıl ≥' : 'Year from' }, ...years.map((y) => ({ value: String(y), label: `≥ ${y}` }))]}
+          />
+          <Select<string>
+            value={yearTo}
+            onChange={setYearTo}
+            ariaLabel={tr ? 'En yeni model yılı' : 'Year to'}
+            align="end"
+            className="w-32"
+            options={[{ value: 'ALL', label: tr ? 'Yıl ≤' : 'Year to' }, ...years.map((y) => ({ value: String(y), label: `≤ ${y}` }))]}
           />
           <span className="ml-auto hidden font-mono-num text-xs text-[var(--ink-muted)] sm:inline">
             {filtered.length} / {vehicles.length}

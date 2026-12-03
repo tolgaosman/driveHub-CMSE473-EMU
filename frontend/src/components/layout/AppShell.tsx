@@ -15,6 +15,7 @@ import {
   Radio,
   Shield,
   Smartphone,
+  Users,
   X,
 } from 'lucide-react';
 import { Role } from '@shared/contracts';
@@ -37,6 +38,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'schedule', labelKey: 'navSchedule', icon: PlusCircle, roles: ['GALLERY_MANAGER', 'PLATFORM_ADMIN'] },
   { id: 'live-room', labelKey: 'navLiveRoom', icon: Radio, roles: ['DEALER', 'GALLERY_MANAGER', 'PLATFORM_ADMIN'], live: true },
   { id: 'reports', labelKey: 'navReports', icon: BarChart3, roles: ['GALLERY_MANAGER', 'PLATFORM_ADMIN'] },
+  { id: 'team', labelKey: 'navTeam', icon: Users, roles: ['GALLERY_MANAGER'] },
   { id: 'admin', labelKey: 'navAdmin', icon: Shield, roles: ['PLATFORM_ADMIN'] },
 ];
 
@@ -50,7 +52,7 @@ const ROLE_LABEL: Record<Role, { en: string; tr: string }> = {
 export const Wordmark: React.FC<{ sub?: string }> = ({ sub }) => (
   <div className="flex items-baseline gap-2">
     <span className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--ink-primary)]">
-      drive<span className="text-[var(--brand)]">hub</span>
+      drive<span className="text-[var(--brand-text)]">hub</span>
     </span>
     {sub && <span className="hidden font-mono-num text-[10px] sm:inline uppercase tracking-wider text-[var(--ink-muted)]">{sub}</span>}
   </div>

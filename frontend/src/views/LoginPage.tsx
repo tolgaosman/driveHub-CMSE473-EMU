@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import { ArrowRight, Loader2 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { Wordmark } from '@/components/layout/AppShell';
@@ -122,6 +123,9 @@ export const LoginPage: React.FC = () => {
                 {signingIn && <Loader2 className="h-4 w-4 animate-spin" />}
                 {tr ? 'Giriş yap' : 'Sign in'}
               </button>
+              <Link href="/forgot-password" className="block text-xs text-[var(--brand)] hover:underline">
+                {tr ? 'Parolamı unuttum' : 'Forgot password?'}
+              </Link>
               <p className="text-[11px] text-[var(--ink-muted)]">
                 {tr ? '5 hatalı denemeden sonra hesap kilitlenir.' : 'Accounts lock after 5 failed attempts.'}
               </p>

@@ -335,8 +335,8 @@ export const LiveAuctionRoomPage: React.FC = () => {
                     return (
                       <motion.tr
                         key={b.id}
-                        initial={{ opacity: 0, backgroundColor: 'rgba(229,96,10,0.12)' }}
-                        animate={{ opacity: 1, backgroundColor: 'rgba(229,96,10,0)' }}
+                        initial={{ opacity: 0, backgroundColor: 'rgba(56,189,248,0.14)' }}
+                        animate={{ opacity: 1, backgroundColor: 'rgba(56,189,248,0)' }}
                         transition={{ duration: 0.6 }}
                       >
                         <td className="px-3 py-1 font-mono-num text-[var(--ink-muted)]">

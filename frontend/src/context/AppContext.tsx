@@ -4,6 +4,7 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import { usePathname, useRouter } from 'next/navigation';
 import { User } from '@shared/contracts';
 import { apiFetch } from '@/lib/api';
+import { DEMO_MODE } from '@/lib/demo';
 import { onSessionChange, readSession, Session, writeSession } from '@/lib/session';
 import { Currency, Lang } from '@/lib/i18n';
 
@@ -14,6 +15,7 @@ export type RouteId =
   | 'schedule'
   | 'inspector'
   | 'reports'
+  | 'team'
   | 'admin';
 
 const ROUTE_TO_PATH: Record<RouteId, string> = {
@@ -23,6 +25,7 @@ const ROUTE_TO_PATH: Record<RouteId, string> = {
   schedule: '/schedule',
   inspector: '/inspector',
   reports: '/reports',
+  team: '/team',
   admin: '/admin',
 };
 
@@ -32,6 +35,7 @@ function pathToRoute(pathname: string): RouteId {
   if (pathname.startsWith('/schedule')) return 'schedule';
   if (pathname.startsWith('/inspector')) return 'inspector';
   if (pathname.startsWith('/reports')) return 'reports';
+  if (pathname.startsWith('/team')) return 'team';
   if (pathname.startsWith('/admin')) return 'admin';
   return 'landing';
 }
@@ -144,15 +148,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [lang]);
 
   useEffect(() => {
-    apiFetch<{ accounts: DemoAccountSummary[]; exchangeRateGbpToTry: number }>('/api/demo/accounts')
-      .then((res) => {
-        setAccounts(res.accounts);
-        setExchangeRate(res.exchangeRateGbpToTry);
-      })
+    if (!DEMO_MODE) return;
+    apiFetch<{ accounts: DemoAccountSummary[] }>('/api/demo/accounts')
+      .then((res) => setAccounts(res.accounts))
       .catch(() => {
         // Backend starting up
       });
-  }, []);
+  }, [dataVersion]);
+
+  // REQ-5.5: the administrator's daily GBP/TRY rate
+  useEffect(() => {
+    apiFetch<{ gbpToTry: number }>('/api/exchange-rate')
+      .then((res) => setExchangeRate(res.gbpToTry))
+      .catch(() => {});
+  }, [dataVersion]);
 
   const switchPersona = useCallback(
     async (userId: string, targetRoute?: RouteId) => {
