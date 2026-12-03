@@ -143,10 +143,17 @@ class AtomicAuctionService
                 'server_timestamp' => $serverTs,
             ]);
 
+            $bidPayload = $bid->toApiArray();
+            try {
+                event(new \App\Events\AuctionUpdatedEvent($auction->toApiArray(), $bidPayload, $extended));
+            } catch (\Throwable) {
+                // Non-blocking broadcast when WebSocket/Reverb broker is offline
+            }
+
             return [
                 'accepted' => true,
                 'statusCode' => 200,
-                'bid' => $bid->toApiArray(),
+                'bid' => $bidPayload,
                 'extended' => $extended,
                 'auction' => $auction,
             ];

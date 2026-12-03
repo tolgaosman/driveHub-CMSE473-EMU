@@ -1,1 +1,77 @@
-# driveHub-CMSE473-EMU
+# DriveHub — Omni-Channel Vehicle Lifecycle, Auction & AI-Valuation Platform
+
+**Course:** CMSE473 Software Engineering · **Group 17 · Project #15** (Eastern Mediterranean University)
+**Team:** Tolga Osman Falay · Davut İnanlar · Safa Burak Şenbahar · Eren Manavoğlu
+
+DriveHub is a multi-tenant B2B vehicle inspection, computer-vision damage valuation, and real-time lightning auction platform engineered for Northern Cyprus (KKTC) automotive galleries, supporting dual-currency (`GBP £` / `TRY ₺`) pricing and bilingual (`TR` / `EN`) operations.
+
+---
+
+## Repository Architecture
+
+| Directory | Stack | Responsibility |
+|---|---|---|
+| `frontend/` | **Next.js 15 (App Router)**, React 19, TypeScript, Tailwind CSS, Framer Motion | Multi-role web platform (`/`, `/inventory`, `/live-room`, `/schedule`, `/inspector`, `/reports`, `/admin`), 8-angle interactive `VehicleStage`, dual-transport live auction room, direct A4 PDF export |
+| `backend/` | **Laravel 13 (PHP 8.4)**, Eloquent ORM, SQLite / PostgreSQL (TimescaleDB) | Multi-tenant RBAC + JWT + RFC 6238 2FA TOTP, `AtomicAuctionService` (`lockForUpdate()` bid sequencer + `+30 s` anti-sniping), resumable chunked uploads (`upload_sessions` -> `media_assets`), NHTSA vPIC + `vin_caches`, `AiVisionClient` |
+| `ai-service/` | **Python 3.12**, FastAPI / Uvicorn, Ultralytics **YOLOv8**, **OpenCV**, PyTorch | Standalone CV microservice (`:8001`): image quality gate (`REQ-3.4`), GDPR face & license-plate Gaussian blur (`REQ-4.7`), exterior dent/scratch detection (`<= 4.0 s`), dynamic valuation (`/v1/valuate`) |
+| `mobile/` | **React Native (Expo 52)**, TypeScript, `AsyncStorage`, `react-native-svg` | Cross-platform iOS/Android Field Inspector app (`<= 3` screens, `>= 44 px` touch targets, offline yard queue + resumable chunk sync) |
+| `shared/` | TypeScript | Shared domain contracts, ISO 3779 VIN validator, valuation model |
+| `tests/load/` | **Python + Locust** | Headless multi-dealer load test (`locustfile.py`) and automated live benchmark suite (`run_benchmarks.py`) |
+| `infra/` & `docker-compose.yml` | Docker, TimescaleDB pg16, Redis 7 AOF, Nginx 1.27 | Full containerized deployment with reverse proxy & security headers |
+| `documents/` | Markdown, DOCX, PDF, PPTX | SRS, PPM, diagrams, `WP4_Benchmark_and_Test_Report.md`, `USER_GUIDE_TR_EN.md` |
+
+---
+
+## Quick Start
+
+### Option A — Windows Native (1 Command)
+```powershell
+.\scripts\start-all.ps1
+```
+Opens:
+- **Web App:** `http://localhost:3000`
+- **Laravel API:** `http://127.0.0.1:8000/api/health`
+- **Python AI Vision Service:** `http://127.0.0.1:8001/health`
+
+To stop all background ports (`:3000`, `:8000`, `:8001`):
+```powershell
+.\scripts\stop-all.ps1
+```
+
+### Option B — Docker Compose
+```bash
+docker compose up --build -d
+```
+Access the unified stack via Nginx on `http://localhost`.
+
+---
+
+## Verification & Automated Testing
+
+```powershell
+# 1. Python AI Service Lint & Unit Tests (flake8 + pytest)
+cd ai-service
+.\.venv\Scripts\flake8.exe app tests --max-line-length=100
+.\.venv\Scripts\pytest.exe -q
+
+# 2. Laravel 13 Migrations, Seed & Feature Suite
+cd ..\backend
+php artisan migrate:fresh --seed --force
+php artisan test
+
+# 3. Frontend & Mobile TypeScript Verification
+cd ..\frontend
+npx tsc --noEmit
+npm run build
+
+# 4. Live Multi-Dealer Concurrency & 8-Angle AI Benchmark Suite
+..\ai-service\.venv\Scripts\python.exe ..\tests\load\run_benchmarks.py
+```
+
+---
+
+## Documentation Index
+- [WP4 Benchmark & Verification Report](documents/WP4_Benchmark_and_Test_Report.md)
+- [Bilingual User Guide (TR / EN)](documents/USER_GUIDE_TR_EN.md)
+- [Software Requirements Specification (SRS)](documents/DriveHub_SRS_Gr17.docx)
+- [Project Planning & Management (PPM)](documents/473%20PPM%20Gr17.docx)

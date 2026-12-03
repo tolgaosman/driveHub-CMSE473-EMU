@@ -1,0 +1,17 @@
+{
+  "expo": {
+    "name": "DriveHub Field Inspector",
+    "slug": "drivehub-field-inspector",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#121211",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "org.emu.cmse473.drivehub"
+    },
+    "android": {
+      "package": "org.emu.cmse473.drivehub"
+    }
+  }
+}

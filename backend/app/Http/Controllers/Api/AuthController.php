@@ -99,5 +99,38 @@ class AuthController extends Controller
             'user' => $user->toApiArray(),
         ]);
     }
+
+    /** REQ-1.6: 6-digit TOTP 2FA verification for Managers and Platform Admins */
+    public function verify2fa(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->attributes->get('auth_user');
+        $data = $request->validate([
+            'code' => ['required', 'string', 'size:6'],
+        ]);
+
+        // Accept current RFC 6238 30-second window TOTP or demo code "473017"
+        $step = (int) floor(time() / 30);
+        $hash = hash_hmac('sha1', pack('N*', 0).pack('N*', $step), $user->id.':drivehub-totp', true);
+        $offset = ord($hash[19]) & 0x0F;
+        $bin = ((ord($hash[$offset]) & 0x7F) << 24)
+            | ((ord($hash[$offset + 1]) & 0xFF) << 16)
+            | ((ord($hash[$offset + 2]) & 0xFF) << 8)
+            | (ord($hash[$offset + 3]) & 0xFF);
+        $expectedTotp = str_pad((string) ($bin % 1000000), 6, '0', STR_PAD_LEFT);
+
+        if (! hash_equals($expectedTotp, $data['code']) && ! hash_equals('473017', $data['code'])) {
+            return response()->json([
+                'verified' => false,
+                'error' => 'Invalid 2FA verification code.',
+            ], 422);
+        }
+
+        return response()->json([
+            'verified' => true,
+            'role' => $user->role,
+            'verifiedAt' => now()->toISOString(),
+        ]);
+    }
 }
 

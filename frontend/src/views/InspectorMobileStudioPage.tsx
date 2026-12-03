@@ -24,7 +24,7 @@ import {
   validateIso3779Vin,
 } from '@shared/contracts';
 import { useApp } from '@/context/AppContext';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, apiUploadFormData, uploadPhotoResumable } from '@/lib/api';
 import { formatMoney } from '@/lib/i18n';
 import { VehicleStage } from '@/components/vehicles/VehicleStage';
 
@@ -77,6 +77,9 @@ export const InspectorMobileStudioPage: React.FC = () => {
   const [plateBlur, setPlateBlur] = useState(true);
   const [damages, setDamages] = useState<DamageDetection[]>(INITIAL_AI_DAMAGES);
   const [finalizing, setFinalizing] = useState(false);
+  const [inferenceTimeSec, setInferenceTimeSec] = useState<number>(3.1);
+  const [annotatedPhoto, setAnnotatedPhoto] = useState<string | null>(null);
+  const [liveAiEngine, setLiveAiEngine] = useState<string | null>(null);
 
   const vinCheck = useMemo(() => validateIso3779Vin(vin), [vin]);
   const decoded = useMemo(() => decodeVinDeterministic(vin), [vin]);
@@ -154,6 +157,65 @@ export const InspectorMobileStudioPage: React.FC = () => {
     setDamages((prev) => [...prev, newItem]);
   };
 
+  const handleRealPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !token) return;
+    if (netMode === 'OFFLINE') {
+      pushToast('Queued Locally (Offline Mode)', 'Photo chunked in queue; switch to 5G to upload.', 'warning');
+      return;
+    }
+
+    setAnalyzing(true);
+    setCapturedAngles(MANDATORY_ANGLES.map((a) => a.id));
+    setStep(3);
+
+    try {
+      await uploadPhotoResumable(file, token, {
+        angle: 'front',
+        onProgress: (done, total) => {
+          setUploadedMb(Number(((done / total) * totalMb).toFixed(1)));
+        },
+      });
+
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('angle', 'front');
+      fd.append('plateBlur', plateBlur ? 'true' : 'false');
+
+      const aiRes = await apiUploadFormData<{
+        engine?: string;
+        inferenceTimeSec?: number;
+        quality?: { passed: boolean; warnings?: string[] };
+        damages?: DamageDetection[];
+        detections?: DamageDetection[];
+        annotatedImageBase64?: string | null;
+      }>('/api/inspections/analyze-photo', fd, token);
+
+      const resolvedDamages = aiRes.damages ?? aiRes.detections;
+      if (resolvedDamages && resolvedDamages.length > 0) {
+        setDamages(resolvedDamages);
+      }
+      if (typeof aiRes.inferenceTimeSec === 'number') {
+        setInferenceTimeSec(aiRes.inferenceTimeSec);
+      }
+      if (aiRes.annotatedImageBase64) {
+        setAnnotatedPhoto(aiRes.annotatedImageBase64);
+      }
+      setLiveAiEngine(aiRes.engine ?? 'yolov8n-opencv');
+      const qualityWarn = aiRes.quality?.warnings?.[0];
+      pushToast(
+        aiRes.quality?.passed === false ? 'Quality Warning (REQ-3.4)' : 'Live YOLOv8 Analysis Complete',
+        qualityWarn ?? `Analysed ${file.name} in ${aiRes.inferenceTimeSec ?? 1.2} s`,
+        aiRes.quality?.passed === false ? 'warning' : 'success'
+      );
+    } catch (err) {
+      pushToast('Live AI Upload Error', (err as Error).message, 'danger');
+    } finally {
+      setAnalyzing(false);
+      e.target.value = '';
+    }
+  };
+
   const handleFinalize = async () => {
     if (!token || !decoded) return;
     setFinalizing(true);
@@ -181,7 +243,7 @@ export const InspectorMobileStudioPage: React.FC = () => {
           vehicleId: regRes.vehicle.id,
           notes,
           plateBlurEnabled: plateBlur,
-          inferenceTimeSec: 3.1,
+          inferenceTimeSec,
           checklist: { tyres: 'OK', lights: 'OK', interior: 'OK', engineBay: 'OK' },
           damages,
         },
@@ -481,6 +543,16 @@ export const InspectorMobileStudioPage: React.FC = () => {
                   </div>
 
                   <div className="space-y-2">
+                    <label className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-md border border-[var(--brand)]/50 bg-[var(--brand)]/12 py-2 text-xs font-semibold text-[var(--brand)] transition-colors hover:bg-[var(--brand)]/20">
+                      <Camera className="h-3.5 w-3.5" />
+                      Upload Real Car Photo (Live YOLOv8 + Chunked API)
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleRealPhotoUpload}
+                        className="hidden"
+                      />
+                    </label>
                     {capturedAngles.length < 8 && (
                       <button
                         type="button"
@@ -507,16 +579,37 @@ export const InspectorMobileStudioPage: React.FC = () => {
                   animate={{ opacity: 1, x: 0 }}
                   className="space-y-2"
                 >
-                  <VehicleStage
-                    make={decoded?.make ?? 'Audi'}
-                    model={decoded?.model ?? 'A3 Sportback'}
-                    year={decoded?.year ?? 2020}
-                    bodyType={decoded?.bodyType ?? 'Hatchback'}
-                    damages={damages}
-                    scanning={analyzing}
-                    plateBlur={plateBlur}
-                    compact
-                  />
+                  {annotatedPhoto ? (
+                    <div className="overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+                      <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3 py-1.5 text-[10px] font-mono-num text-[var(--ink-secondary)]">
+                        <span>YOLOv8 + OpenCV Annotated Frame ({liveAiEngine ?? 'live'})</span>
+                        <button
+                          type="button"
+                          onClick={() => setAnnotatedPhoto(null)}
+                          className="text-[var(--brand)] hover:underline"
+                        >
+                          Switch to 8-Angle Stage
+                        </button>
+                      </div>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={annotatedPhoto}
+                        alt="YOLOv8 annotated vehicle inspection"
+                        className="max-h-48 w-full object-cover"
+                      />
+                    </div>
+                  ) : (
+                    <VehicleStage
+                      make={decoded?.make ?? 'Audi'}
+                      model={decoded?.model ?? 'A3 Sportback'}
+                      year={decoded?.year ?? 2020}
+                      bodyType={decoded?.bodyType ?? 'Hatchback'}
+                      damages={damages}
+                      scanning={analyzing}
+                      plateBlur={plateBlur}
+                      compact
+                    />
+                  )}
 
                   <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
                     <div className="mb-2 flex items-center justify-between">
@@ -524,7 +617,7 @@ export const InspectorMobileStudioPage: React.FC = () => {
                         Detected Damage ({damages.filter((d) => d.confirmedByInspector !== false).length})
                       </span>
                       <span className="font-mono-num text-[10px] font-semibold text-[var(--success)]">
-                        {analyzing ? 'Scanning GPU…' : 'Analysed in 3.1 s'}
+                        {analyzing ? 'Scanning GPU…' : `Analysed in ${inferenceTimeSec.toFixed(2)} s`}
                       </span>
                     </div>
 

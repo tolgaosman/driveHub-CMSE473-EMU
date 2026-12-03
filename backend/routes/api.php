@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\AuctionController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\PlatformController;
+use App\Http\Controllers\Api\UploadController;
 use App\Http\Controllers\Api\VehicleController;
 use Illuminate\Support\Facades\Route;
 
@@ -17,7 +18,22 @@ Route::post('/auth/demo-switch', [AuthController::class, 'demoSwitch']);
 
 // Protected JWT Multi-Tenant Routes
 Route::middleware(['jwt'])->group(function () {
+    Route::post('/auth/verify-2fa', [AuthController::class, 'verify2fa'])
+        ->middleware('role:GALLERY_MANAGER,PLATFORM_ADMIN');
+
     Route::get('/vin/{vin}', [VehicleController::class, 'decodeVin']);
+
+    // Resumable Multipart Chunked Upload + Live Python AI Photo Analysis
+    Route::post('/uploads/init', [UploadController::class, 'init'])
+        ->middleware('role:INSPECTOR,GALLERY_MANAGER,PLATFORM_ADMIN');
+    Route::patch('/uploads/{id}/chunk', [UploadController::class, 'uploadChunk'])
+        ->middleware('role:INSPECTOR,GALLERY_MANAGER,PLATFORM_ADMIN');
+    Route::get('/uploads/{id}/status', [UploadController::class, 'status'])
+        ->middleware('role:INSPECTOR,GALLERY_MANAGER,PLATFORM_ADMIN');
+    Route::post('/uploads/{id}/complete', [UploadController::class, 'complete'])
+        ->middleware('role:INSPECTOR,GALLERY_MANAGER,PLATFORM_ADMIN');
+    Route::post('/inspections/analyze-photo', [UploadController::class, 'analyzePhoto'])
+        ->middleware('role:INSPECTOR,GALLERY_MANAGER,PLATFORM_ADMIN');
 
     Route::get('/vehicles', [VehicleController::class, 'index']);
     Route::get('/vehicles/{id}', [VehicleController::class, 'show']);

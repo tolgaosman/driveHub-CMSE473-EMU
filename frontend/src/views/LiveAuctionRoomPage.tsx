@@ -120,13 +120,44 @@ export const LiveAuctionRoomPage: React.FC = () => {
     syncAuctions(false);
   }, [syncAuctions, dataVersion]);
 
-  // Sub-second live sync with Laravel backend across tabs
+  // Dual-transport live sync: Reverb/Pusher WebSocket (when NEXT_PUBLIC_WS_URL is set) + 900 ms HTTP fallback
   useEffect(() => {
     if (!token) return;
+    let ws: WebSocket | null = null;
+    const wsUrl = process.env.NEXT_PUBLIC_WS_URL;
+    if (typeof window !== 'undefined' && wsUrl) {
+      try {
+        ws = new WebSocket(wsUrl);
+        ws.onopen = () => {
+          ws?.send(
+            JSON.stringify({
+              event: 'pusher:subscribe',
+              data: { channel: 'auctions' },
+            })
+          );
+        };
+        ws.onmessage = (evt) => {
+          try {
+            const payload = JSON.parse(evt.data);
+            if (payload?.event === 'auction.updated') {
+              syncAuctions(true);
+            }
+          } catch {
+            // ignore non-JSON frames
+          }
+        };
+      } catch {
+        ws = null;
+      }
+    }
+
     const id = window.setInterval(() => {
       syncAuctions(true);
     }, 900);
-    return () => window.clearInterval(id);
+    return () => {
+      window.clearInterval(id);
+      ws?.close();
+    };
   }, [token, syncAuctions]);
 
   // Countdown tick

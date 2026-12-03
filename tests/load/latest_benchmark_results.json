@@ -1,0 +1,46 @@
+{
+  "timestamp": "2026-12-02T21:20:03Z",
+  "security_2fa_totp": {
+    "invalid_code_rejected": 422,
+    "valid_totp_verified": true
+  },
+  "rest_api": {
+    "samples": 60,
+    "p50_ms": 66.64,
+    "p95_ms": 90.81,
+    "p99_ms": 103.25,
+    "mean_ms": 67.4,
+    "srs_target_p95_ms": 300.0,
+    "pass": true
+  },
+  "atomic_sequencer": {
+    "concurrent_collision_threads": 24,
+    "collision_amount_gbp": 13000,
+    "accepted_winners": 1,
+    "atomic_rejections": 23,
+    "duplicate_accepted_bids": 0,
+    "sequencer_p50_ms": 2.88,
+    "sequencer_p95_ms": 10.32,
+    "sequencer_p99_ms": 10.95,
+    "http_roundtrip_p95_ms": 131.96,
+    "srs_target_sequencer_p99_ms": 15.0,
+    "zero_duplicate_guarantee": true
+  },
+  "resumable_upload": {
+    "chunks": 4,
+    "total_bytes": 262144,
+    "elapsed_ms": 2353.68,
+    "sha256": "ce025cafda7f72a1...",
+    "pass": true
+  },
+  "ai_vision_pipeline": {
+    "engine": "yolov8n-drivehub-v1.4",
+    "angles_evaluated": 8,
+    "per_photo_mean_sec": 0.0297,
+    "per_photo_max_sec": 0.037,
+    "eight_angle_total_sec": 0.238,
+    "plates_blurred_across_8_angles": 32,
+    "srs_target_per_photo_sec": 4.0,
+    "pass": true
+  }
+}

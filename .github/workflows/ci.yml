@@ -1,0 +1,71 @@
+name: DriveHub Release 1.0 CI
+
+on:
+  push:
+    branches: [main, master, develop]
+  pull_request:
+
+jobs:
+  backend-phpunit:
+    name: Laravel 13 API & Atomic Sequencer (PHPUnit)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.4"
+          extensions: pdo, pdo_sqlite, sqlite3, mbstring, openssl, zip
+          coverage: none
+      - name: Install Composer packages
+        run: composer install --no-interaction --prefer-dist
+      - name: Prepare SQLite test DB & run migrations
+        run: |
+          cp -n .env.example .env || true
+          mkdir -p database
+          touch database/database.sqlite
+          php artisan key:generate --force
+          php artisan migrate:fresh --seed --force
+      - name: Execute SRS Feature Tests
+        run: php artisan test
+
+  ai-service-pytest:
+    name: Python FastAPI + YOLOv8 Vision (flake8 + pytest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ai-service
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          pip install --extra-index-url https://download.pytorch.org/whl/cpu \
+            torch torchvision -r requirements.txt
+      - name: Lint with flake8
+        run: flake8 app tests --max-line-length=100
+      - name: Run pytest suite
+        run: pytest -q
+
+  frontend-nextjs-build:
+    name: Next.js 15 App Router + Mobile Typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install & Build Next.js Frontend
+        working-directory: frontend
+        run: |
+          npm install
+          npm run build
+      - name: Typecheck React Native Inspector App
+        working-directory: mobile
+        run: |
+          npm install
+          npm run typecheck

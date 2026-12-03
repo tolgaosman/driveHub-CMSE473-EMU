@@ -158,5 +158,75 @@ class DriveHubSrsTest extends TestCase
             ])
             ->assertStatus(422);
     }
+
+    public function test_resumable_chunked_upload_persists_status_and_creates_media_asset(): void
+    {
+        $inspectorToken = $this->tokenFor('user-kemal');
+        $chunk0 = base64_encode(str_repeat('A', 512));
+        $chunk1 = base64_encode(str_repeat('B', 512));
+
+        $initResp = $this->withHeader('Authorization', "Bearer {$inspectorToken}")
+            ->postJson('/api/uploads/init', [
+                'vehicleId' => 'veh-golf',
+                'angle' => 'front',
+                'fileName' => 'front-angle.jpg',
+                'mimeType' => 'image/jpeg',
+                'totalBytes' => 1024,
+                'totalChunks' => 2,
+            ])
+            ->assertCreated()
+            ->assertJsonPath('session.status', 'UPLOADING');
+
+        $sessionId = $initResp->json('session.id');
+
+        // Upload chunk 0, then verify /status resumes from chunk 1 (REQ-3.2, REQ-3.3)
+        $this->withHeader('Authorization', "Bearer {$inspectorToken}")
+            ->patchJson("/api/uploads/{$sessionId}/chunk", [
+                'chunkIndex' => 0,
+                'dataBase64' => $chunk0,
+            ])
+            ->assertOk()
+            ->assertJsonPath('receivedCount', 1);
+
+        $this->withHeader('Authorization', "Bearer {$inspectorToken}")
+            ->getJson("/api/uploads/{$sessionId}/status")
+            ->assertOk()
+            ->assertJsonPath('session.receivedChunks', [0]);
+
+        // Completing before chunk 1 arrives must fail with 409
+        $this->withHeader('Authorization', "Bearer {$inspectorToken}")
+            ->postJson("/api/uploads/{$sessionId}/complete")
+            ->assertStatus(409);
+
+        // Upload chunk 1 and finalize into media_assets
+        $this->withHeader('Authorization', "Bearer {$inspectorToken}")
+            ->patchJson("/api/uploads/{$sessionId}/chunk", [
+                'chunkIndex' => 1,
+                'dataBase64' => $chunk1,
+            ])
+            ->assertOk()
+            ->assertJsonPath('receivedCount', 2);
+
+        $this->withHeader('Authorization', "Bearer {$inspectorToken}")
+            ->postJson("/api/uploads/{$sessionId}/complete")
+            ->assertCreated()
+            ->assertJsonPath('asset.angle', 'front')
+            ->assertJsonPath('asset.sizeBytes', 1024);
+    }
+
+    public function test_manager_2fa_totp_verification_endpoint(): void
+    {
+        $managerToken = $this->tokenFor('user-ayse');
+
+        $this->withHeader('Authorization', "Bearer {$managerToken}")
+            ->postJson('/api/auth/verify-2fa', ['code' => '000000'])
+            ->assertStatus(422)
+            ->assertJsonPath('verified', false);
+
+        $this->withHeader('Authorization', "Bearer {$managerToken}")
+            ->postJson('/api/auth/verify-2fa', ['code' => '473017'])
+            ->assertOk()
+            ->assertJsonPath('verified', true);
+    }
 }
 
