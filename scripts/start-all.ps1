@@ -1,23 +1,38 @@
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 
-Write-Host "==> Starting DriveHub Release 1.0 Services..." -ForegroundColor Cyan
+Write-Host "==> Starting DriveHub Release 1.1 Services..." -ForegroundColor Cyan
 
-# 1. Prepare & start Laravel 13 Backend (:8000)
+# Add any settings from .env.example that the local .env files do not have yet
+function Add-MissingSettings($examplePath, $targetPath) {
+    if (-not (Test-Path $targetPath)) { Copy-Item $examplePath $targetPath; return }
+    $have = Get-Content $targetPath -Encoding UTF8 | ForEach-Object { ($_ -split '=', 2)[0].Trim() }
+    $missing = Get-Content $examplePath -Encoding UTF8 | Where-Object { $_ -match '^[A-Z_]+=' -and ($have -notcontains ($_ -split '=', 2)[0]) }
+    if ($missing) { Add-Content -Path $targetPath -Value (@("") + $missing) -Encoding UTF8 }
+}
+
+# 1. Prepare & start Laravel Backend (:8000), scheduler and Reverb WebSocket server (:8080)
 Push-Location "$root\backend"
+Add-MissingSettings "$root\backend\.env.example" "$root\backend\.env"
+Add-MissingSettings "$root\frontend\.env.example" "$root\frontend\.env.local"
+if (-not (Select-String -Path ".env" -Pattern '^APP_KEY=base64:' -Quiet)) { php artisan key:generate --force | Out-Null }
 if (-not (Test-Path "database\database.sqlite")) {
     New-Item -ItemType File -Path "database\database.sqlite" -Force | Out-Null
 }
 php artisan migrate --seed --force | Out-Null
 Start-Process -FilePath "php" -ArgumentList "-d", "opcache.enable=1", "-d", "opcache.enable_cli=1", "-S", "127.0.0.1:8000", "-t", "public", "public/index.php" -WorkingDirectory "$root\backend" -WindowStyle Hidden
+Start-Process -FilePath "php" -ArgumentList "artisan", "reverb:start" -WorkingDirectory "$root\backend" -WindowStyle Hidden
+Start-Process -FilePath "php" -ArgumentList "artisan", "schedule:work" -WorkingDirectory "$root\backend" -WindowStyle Hidden
 Pop-Location
-Write-Host "  [OK] Laravel 13 Backend listening on http://127.0.0.1:8000" -ForegroundColor Green
+Write-Host "  [OK] Laravel Backend listening on http://127.0.0.1:8000" -ForegroundColor Green
+Write-Host "  [OK] Reverb WebSocket server on ws://127.0.0.1:8080" -ForegroundColor Green
+Write-Host "  [OK] Scheduler running (auction open/close, VIN re-decode, backups)" -ForegroundColor Green
 
-# 2. Start Python FastAPI + YOLOv8 AI Microservice (:8001)
+# 2. Start Python FastAPI + AI Microservice (:8001)
 $venvPy = "$root\ai-service\.venv\Scripts\python.exe"
 $pyBin = if (Test-Path $venvPy) { $venvPy } else { "python" }
 Start-Process -FilePath $pyBin -ArgumentList "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8001" -WorkingDirectory "$root\ai-service" -WindowStyle Hidden
-Write-Host "  [OK] FastAPI YOLOv8 AI Service listening on http://127.0.0.1:8001" -ForegroundColor Green
+Write-Host "  [OK] FastAPI AI Service listening on http://127.0.0.1:8001" -ForegroundColor Green
 
 # 3. Start Next.js 15 Frontend (:3000)
 Start-Process -FilePath "cmd.exe" -ArgumentList "/c", "npm run dev" -WorkingDirectory "$root\frontend" -WindowStyle Hidden
