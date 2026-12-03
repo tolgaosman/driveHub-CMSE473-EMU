@@ -35,49 +35,27 @@ class AiVisionClient
                 return array_merge($response->json(), ['engine' => 'python-yolov8-live']);
             }
         } catch (\Throwable) {
-            // Fall through to deterministic fallback so classroom demo never crashes
+            // Fall through so an offline AI node never blocks the inspection
         }
 
+        // No findings are invented when the AI node is unreachable; the inspector records damage by hand
         return [
             'engine' => 'laravel-fallback',
-            'modelVersion' => 'laravel-fallback',
-            'device' => 'fallback',
-            'vehicleDetected' => true,
-            'inferenceTimeSec' => 2.8,
-            'plateBlurApplied' => $plateBlur,
-            'blurredRegions' => $plateBlur ? 1 : 0,
+            'modelVersion' => 'manual-only',
+            'device' => 'unavailable',
+            'vehicleDetected' => false,
+            'inferenceTimeSec' => 0,
+            'plateBlurApplied' => false,
+            'blurredRegions' => 0,
             'quality' => [
-                'width' => 1920,
-                'height' => 1080,
-                'brightness' => 128.0,
-                'sharpnessScore' => 145.0,
-                'passed' => true,
-                'warnings' => [],
+                'width' => 0,
+                'height' => 0,
+                'brightness' => 0,
+                'sharpnessScore' => 0,
+                'passed' => false,
+                'warnings' => ['AI service is offline. Check this photo yourself and add any damage manually.'],
             ],
-            'damages' => [
-                [
-                    'id' => 'ai-fallback-1',
-                    'angle' => $angle,
-                    'panel' => 'Front door, right side',
-                    'type' => 'DENT',
-                    'confidence' => 0.91,
-                    'bbox' => ['x' => 54, 'y' => 46, 'width' => 18, 'height' => 17],
-                    'source' => 'AI',
-                    'confirmedByInspector' => null,
-                    'estimatedDeductionGbp' => 280,
-                ],
-                [
-                    'id' => 'ai-fallback-2',
-                    'angle' => 'rear',
-                    'panel' => 'Rear bumper',
-                    'type' => 'SCRATCH',
-                    'confidence' => 0.84,
-                    'bbox' => ['x' => 15, 'y' => 52, 'width' => 15, 'height' => 13],
-                    'source' => 'AI',
-                    'confirmedByInspector' => null,
-                    'estimatedDeductionGbp' => 170,
-                ],
-            ],
+            'damages' => [],
             'annotatedImageBase64' => null,
         ];
     }

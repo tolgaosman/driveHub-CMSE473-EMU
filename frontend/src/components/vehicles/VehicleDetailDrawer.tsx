@@ -10,12 +10,15 @@ import {
   ShieldAlert,
   X,
 } from 'lucide-react';
-import { Vehicle } from '@shared/contracts';
+import { CHECKLIST_ITEMS, Vehicle } from '@shared/contracts';
 import { useApp } from '@/context/AppContext';
 import { apiFetch } from '@/lib/api';
 import { formatMoney } from '@/lib/i18n';
 import { VEHICLE_STATUS } from '@/lib/status';
 import { Badge, Callout, Field, buttonClass, inputClass } from '@/components/ui/primitives';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { VehicleEditForm } from '@/components/vehicles/VehicleEditForm';
+import { VehiclePhotos } from '@/components/vehicles/VehiclePhotos';
 import { VehicleStage } from '@/components/vehicles/VehicleStage';
 
 interface VehicleDetailDrawerProps {
@@ -35,11 +38,18 @@ export const VehicleDetailDrawer: React.FC<VehicleDetailDrawerProps> = ({
   const [overridePrice, setOverridePrice] = useState<string>('');
   const [overrideReason, setOverrideReason] = useState<string>('');
   const [saving, setSaving] = useState(false);
+  const [confirmingPrice, setConfirmingPrice] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   const canOverride = user?.role === 'GALLERY_MANAGER' || user?.role === 'PLATFORM_ADMIN';
 
-  const handleOverrideSubmit = async (e: React.FormEvent) => {
+  const requestOverride = (e: React.FormEvent) => {
     e.preventDefault();
+    setConfirmingPrice(true);
+  };
+
+  const applyOverride = async () => {
+    setConfirmingPrice(false);
     if (!vehicle || !token) return;
     setSaving(true);
     try {
@@ -116,8 +126,33 @@ export const VehicleDetailDrawer: React.FC<VehicleDetailDrawerProps> = ({
                 accentColor={vehicle.imageAccent}
                 damages={vehicle.inspection?.damages ?? []}
                 plateBlur={vehicle.inspection?.plateBlurEnabled ?? true}
-                modelVersion={vehicle.inspection?.modelVersion ?? 'yolov8s-drivehub-v1.4'}
+                modelVersion={vehicle.inspection?.modelVersion ?? 'not inspected'}
               />
+
+              {canOverride && !['IN_AUCTION', 'SOLD'].includes(vehicle.status) &&
+                (editingId === vehicle.id ? (
+                  <VehicleEditForm
+                    vehicle={vehicle}
+                    onCancel={() => setEditingId(null)}
+                    onSaved={() => {
+                      setEditingId(null);
+                      onUpdated();
+                    }}
+                  />
+                ) : (
+                  <button type="button" onClick={() => setEditingId(vehicle.id)} className={buttonClass('secondary', 'sm')}>
+                    <Edit3 className="h-3.5 w-3.5" />
+                    {tr ? 'Araç bilgilerini düzenle' : 'Edit vehicle details'}
+                  </button>
+                ))}
+
+              {vehicle.decodeStatus === 'MANUAL_PENDING' && (
+                <Callout tone="warning" icon={<AlertTriangle className="h-4 w-4" />}>
+                  {tr ? 'Bilgiler elle girildi; VIN çözümlemesi sırada.' : 'Entered manually; VIN decoding is queued.'}
+                </Callout>
+              )}
+
+              <VehiclePhotos key={vehicle.id} vehicleId={vehicle.id} />
 
               {/* Valuation Waterfall (REQ-5.1, REQ-5.2, ETH-3) */}
               {vehicle.valuation ? (
@@ -172,7 +207,7 @@ export const VehicleDetailDrawer: React.FC<VehicleDetailDrawerProps> = ({
 
                   {overrideOpen && (
                     <form
-                      onSubmit={handleOverrideSubmit}
+                      onSubmit={requestOverride}
                       className="mt-3 space-y-3 rounded-[var(--r-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] p-3.5"
                     >
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -250,6 +285,31 @@ export const VehicleDetailDrawer: React.FC<VehicleDetailDrawerProps> = ({
                 </div>
               )}
 
+              {vehicle.inspection && (
+                <div className="rounded-[var(--r-lg)] border border-[var(--border-subtle)] p-4">
+                  <div className="eyebrow">{tr ? 'Kontrol listesi' : 'Condition checklist'}</div>
+                  <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
+                    {CHECKLIST_ITEMS.map((item) => {
+                      const entry = vehicle.inspection?.checklist[item.id];
+                      if (!entry) return null;
+                      return (
+                        <div key={item.id}>
+                          <div className="flex items-center justify-between gap-2">
+                            <dt className="text-[var(--ink-secondary)]">{tr ? item.labelTr : item.labelEn}</dt>
+                            <dd>
+                              <Badge tone={entry.status === 'OK' ? 'success' : entry.status === 'FAIL' ? 'danger' : 'warning'}>
+                                {entry.status}
+                              </Badge>
+                            </dd>
+                          </div>
+                          {entry.note && <p className="text-[11px] text-[var(--ink-muted)]">{entry.note}</p>}
+                        </div>
+                      );
+                    })}
+                  </dl>
+                </div>
+              )}
+
               {/* AI vs Human Inspection Summary */}
               {vehicle.inspection && (
                 <div className="rounded-[var(--r-lg)] border border-[var(--border-subtle)] p-4">
@@ -287,6 +347,20 @@ export const VehicleDetailDrawer: React.FC<VehicleDetailDrawerProps> = ({
                 </div>
               )}
             </div>
+
+            <ConfirmDialog
+              open={confirmingPrice}
+              title={tr ? 'Fiyat değiştirilsin mi?' : 'Override the AI price?'}
+              message={
+                tr
+                  ? `Yeni fiyat £${overridePrice}. Gerekçeyle birlikte denetim kaydına yazılır.`
+                  : `The price becomes £${overridePrice}. The change and your reason go to the audit trail.`
+              }
+              confirmLabel={tr ? 'Fiyatı değiştir' : 'Override price'}
+              busy={saving}
+              onConfirm={applyOverride}
+              onCancel={() => setConfirmingPrice(false)}
+            />
 
             {/* Footer CTA */}
             <div className="sticky bottom-0 mt-auto flex items-center justify-between gap-3 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-6 py-3.5">

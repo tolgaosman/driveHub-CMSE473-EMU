@@ -284,6 +284,7 @@ class VehicleController extends Controller
             'plateBlurEnabled' => ['boolean'],
             'inferenceTimeSec' => ['numeric'],
             'modelVersion' => ['nullable', 'string', 'max:64'],
+            'mileageKm' => ['nullable', 'integer', 'min:0', 'max:2000000'],
             'checklist' => ['required', 'array:'.implode(',', Inspection::CHECKLIST_ITEMS)],
             'damages' => ['array'],
         ]);
@@ -295,11 +296,20 @@ class VehicleController extends Controller
             return response()->json(['error' => 'Vehicle not found in tenant'], 404);
         }
 
+        if (in_array($vehicle->status, ['IN_AUCTION', 'SOLD'], true)) {
+            return response()->json(['error' => 'A vehicle that is listed or sold cannot be inspected again.'], 409);
+        }
+
         $checklist = Inspection::normalizeChecklist($data['checklist']);
         foreach ($checklist as $item => $entry) {
             if (! in_array($entry['status'], Inspection::CHECKLIST_STATUSES, true) || mb_strlen($entry['note']) > 300) {
                 return response()->json(['error' => "Checklist item \"{$item}\" needs a status of OK, ATTENTION or FAIL and a note of at most 300 characters."], 422);
             }
+        }
+
+        // A re-inspection brings a new odometer reading
+        if (isset($data['mileageKm'])) {
+            $vehicle->mileage_km = $data['mileageKm'];
         }
 
         $now = Carbon::now();

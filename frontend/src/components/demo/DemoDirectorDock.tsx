@@ -9,6 +9,7 @@ import { t } from '@/lib/i18n';
 import { DEMO_MODE } from '@/lib/demo';
 import { Session, writeSession } from '@/lib/session';
 import { useDismiss } from '@/components/ui/useDismiss';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 
 const ROLE_SHORT: Record<string, { en: string; tr: string }> = {
   GALLERY_MANAGER: { en: 'Gallery manager', tr: 'Galeri yöneticisi' },
@@ -30,6 +31,7 @@ export const DemoDirectorDock: React.FC = () => {
   } = useApp();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [confirmingReset, setConfirmingReset] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setOpen(false), []);
   useDismiss(rootRef, open, close);
@@ -58,6 +60,7 @@ export const DemoDirectorDock: React.FC = () => {
   };
 
   const resetData = async () => {
+    setConfirmingReset(false);
     if (!token || !user) return;
     setBusy(true);
     try {
@@ -81,6 +84,20 @@ export const DemoDirectorDock: React.FC = () => {
   return (
     // flex-col + items-end keeps the toggle anchored to the right edge when the panel mounts
     <div ref={rootRef} className="no-print fixed bottom-3 right-3 z-40 flex flex-col items-end">
+      <ConfirmDialog
+        open={confirmingReset}
+        title={lang === 'tr' ? 'Demo verisi sıfırlansın mı?' : 'Reset the demo data?'}
+        message={
+          lang === 'tr'
+            ? 'Tüm kayıtlar silinip örnek veriler yeniden yüklenir.'
+            : 'Every record is deleted and the seed data is loaded again.'
+        }
+        confirmLabel={lang === 'tr' ? 'Sıfırla' : 'Reset data'}
+        busy={busy}
+        onConfirm={resetData}
+        onCancel={() => setConfirmingReset(false)}
+      />
+
       <AnimatePresence>
         {open && (
           <motion.div
@@ -98,7 +115,7 @@ export const DemoDirectorDock: React.FC = () => {
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={resetData}
+                  onClick={() => setConfirmingReset(true)}
                   className="inline-flex items-center gap-1 rounded-[var(--r-sm)] px-1.5 py-1 text-xs text-[var(--ink-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)] disabled:opacity-45"
                 >
                   <RotateCcw className="h-3 w-3" />

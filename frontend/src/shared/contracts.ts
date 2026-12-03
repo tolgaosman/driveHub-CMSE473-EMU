@@ -30,7 +30,41 @@ export type BidStatus =
   | 'REJECTED_NOT_DEALER'
   | 'REJECTED_UNVERIFIED';
 
-export type DamageType = 'DENT' | 'SCRATCH' | 'BUMPER_CRACK' | 'BROKEN_LIGHT';
+export type DamageType =
+  | 'DENT'
+  | 'SCRATCH'
+  | 'BUMPER_CRACK'
+  | 'BROKEN_LIGHT'
+  | 'CRACK'
+  | 'GLASS_SHATTER'
+  | 'TIRE_FLAT';
+
+export type ChecklistStatus = 'OK' | 'ATTENTION' | 'FAIL';
+
+export type ChecklistItemId = 'tyres' | 'lights' | 'interior' | 'engineBay' | 'glass' | 'documents';
+
+export type InspectionChecklist = Record<ChecklistItemId, { status: ChecklistStatus; note: string }>;
+
+export const CHECKLIST_ITEMS: { id: ChecklistItemId; labelEn: string; labelTr: string }[] = [
+  { id: 'tyres', labelEn: 'Tyres', labelTr: 'Lastikler' },
+  { id: 'lights', labelEn: 'Lights', labelTr: 'Farlar' },
+  { id: 'interior', labelEn: 'Interior', labelTr: 'İç mekan' },
+  { id: 'engineBay', labelEn: 'Engine bay', labelTr: 'Motor bölmesi' },
+  { id: 'glass', labelEn: 'Glass', labelTr: 'Camlar' },
+  { id: 'documents', labelEn: 'Documents', labelTr: 'Evraklar' },
+];
+
+export interface MediaAsset {
+  id: string;
+  vehicleId: string | null;
+  inspectionId: string | null;
+  angle: PhotoAngle;
+  kind: 'ORIGINAL' | 'ANNOTATED';
+  url: string;
+  sizeBytes: number;
+  metadata: { capturedAt?: string; latitude?: number; longitude?: number; accuracyM?: number } | null;
+  createdAt: string;
+}
 
 export type PhotoAngle =
   | 'front'
@@ -126,12 +160,7 @@ export interface Inspection {
   inferenceTimeSec: number;
   plateBlurEnabled: boolean;
   notes: string;
-  checklist: {
-    tyres: 'OK' | 'WARN';
-    lights: 'OK' | 'WARN';
-    interior: 'OK' | 'WARN';
-    engineBay: 'OK' | 'WARN';
-  };
+  checklist: InspectionChecklist;
   damages: DamageDetection[];
   submittedAt: string;
   finalizedAt?: string;
@@ -151,6 +180,7 @@ export interface Vehicle {
   transmission: 'Automatic' | 'Manual';
   color: string;
   mileageKm: number;
+  decodeStatus?: 'DECODED' | 'MANUAL_PENDING';
   status: VehicleStatus;
   notes: string;
   imageAccent: string;
@@ -253,7 +283,24 @@ export function validateIso3779Vin(rawVin: string): { valid: boolean; normalized
   if (!/^[A-HJ-NPR-Z0-9]{17}$/.test(normalized)) {
     return { valid: false, normalized, error: 'VIN must contain only alphanumeric characters.' };
   }
+  // The check digit is mandatory only for North American VINs (first character 1-5)
+  if (/^[1-5]/.test(normalized) && normalized[8] !== vinCheckDigit(normalized)) {
+    return { valid: false, normalized, error: 'VIN check digit (position 9) does not match (ISO 3779).' };
+  }
   return { valid: true, normalized };
+}
+
+/** ISO 3779 check digit (position 9), computed from the other sixteen characters */
+export function vinCheckDigit(vin: string): string {
+  const letters = 'ABCDEFGHJKLMNPRSTUVWXYZ';
+  const values = [1, 2, 3, 4, 5, 6, 7, 8, 1, 2, 3, 4, 5, 7, 9, 2, 3, 4, 5, 6, 7, 8, 9];
+  const weights = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2];
+  const sum = [...vin.toUpperCase()].reduce((total, char, i) => {
+    const value = /\d/.test(char) ? Number(char) : (values[letters.indexOf(char)] ?? 0);
+    return total + value * weights[i];
+  }, 0);
+  const remainder = sum % 11;
+  return remainder === 10 ? 'X' : String(remainder);
 }
 
 export interface DecodedVinInfo {

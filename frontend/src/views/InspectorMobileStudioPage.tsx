@@ -1,14 +1,16 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
+  AlertTriangle,
   Camera,
   Check,
   CheckCircle2,
   CloudOff,
+  Loader2,
   Plus,
-  ScanLine,
+  RotateCcw,
   ShieldCheck,
   Signal,
   Wifi,
@@ -17,241 +19,442 @@ import {
 } from 'lucide-react';
 import {
   DamageDetection,
+  DamageType,
   MANDATORY_ANGLES,
   PhotoAngle,
-  calculateDynamicValuation,
-  decodeVinDeterministic,
+  Valuation,
+  Vehicle,
   validateIso3779Vin,
 } from '@shared/contracts';
 import { useApp } from '@/context/AppContext';
-import { apiFetch, apiUploadFormData, uploadPhotoResumable } from '@/lib/api';
+import { CaptureMetadata, UploadTicket, apiFetch, apiUploadFormData, uploadPhotoResumable } from '@/lib/api';
+import { DEMO_MODE } from '@/lib/demo';
 import { formatMoney } from '@/lib/i18n';
+import { createSamplePhoto } from '@/lib/samplePhoto';
+import { ChecklistEditor, emptyChecklist } from '@/components/inspection/ChecklistEditor';
 import { VehicleStage } from '@/components/vehicles/VehicleStage';
 
 type NetMode = '5G' | 'WEAK_3G' | 'OFFLINE';
 
-const INITIAL_AI_DAMAGES: DamageDetection[] = [
-  {
-    id: 'mob-dmg-1',
-    angle: 'right',
-    panel: 'Front door, right side',
-    type: 'DENT',
-    confidence: 0.91,
-    bbox: { x: 54, y: 46, width: 18, height: 17 },
-    source: 'AI',
-    confirmedByInspector: true,
-    estimatedDeductionGbp: 280,
-  },
-  {
-    id: 'mob-dmg-2',
-    angle: 'rear',
-    panel: 'Rear bumper',
-    type: 'SCRATCH',
-    confidence: 0.84,
-    bbox: { x: 15, y: 52, width: 15, height: 13 },
-    source: 'AI',
-    confirmedByInspector: true,
-    estimatedDeductionGbp: 170,
-  },
+interface Spec {
+  make: string;
+  model: string;
+  year: string;
+  bodyType: string;
+  engine: string;
+  fuel: string;
+  transmission: string;
+}
+
+interface DecodedVin {
+  make: string;
+  model: string;
+  year: number | null;
+  bodyType: string;
+  engine: string;
+  fuel: string;
+  transmission: string;
+  source: 'LOCAL_REGISTRY' | 'NHTSA_VPIC' | 'WMI_FALLBACK';
+  checkDigitValid: boolean;
+}
+
+interface PhotoJob {
+  file: File;
+  metadata: CaptureMetadata;
+  status: 'queued' | 'uploading' | 'analysing' | 'done' | 'error';
+  sentBytes: number;
+  ticket?: UploadTicket;
+  error?: string;
+  warnings: string[];
+  annotated?: string;
+  inferenceTimeSec?: number;
+  engine?: string;
+  modelVersion?: string;
+}
+
+interface AnalysisResult {
+  engine?: string;
+  modelVersion?: string;
+  inferenceTimeSec?: number;
+  quality?: { passed: boolean; warnings?: string[] };
+  damages?: DamageDetection[];
+  annotatedImageBase64?: string | null;
+}
+
+const EMPTY_SPEC: Spec = {
+  make: '',
+  model: '',
+  year: '',
+  bodyType: 'Hatchback',
+  engine: '',
+  fuel: 'Petrol',
+  transmission: 'Automatic',
+};
+
+const DAMAGE_TYPES: { id: DamageType; deduction: number }[] = [
+  { id: 'SCRATCH', deduction: 180 },
+  { id: 'DENT', deduction: 300 },
+  { id: 'CRACK', deduction: 260 },
+  { id: 'BUMPER_CRACK', deduction: 320 },
+  { id: 'BROKEN_LIGHT', deduction: 220 },
+  { id: 'GLASS_SHATTER', deduction: 380 },
+  { id: 'TIRE_FLAT', deduction: 150 },
 ];
+
+const SAMPLE_VINS = ['WAUZZZ8V4KA098765', 'WVWZZZ1KZ8W123456', 'WDD2050041R456789'];
+
+const fieldClass =
+  'w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--ink-primary)]';
+
+const megabytes = (bytes: number) => (bytes / 1048576).toFixed(2);
 
 export const InspectorMobileStudioPage: React.FC = () => {
   const { token, lang, currency, exchangeRate, setRoute, bumpDataVersion, pushToast } = useApp();
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [netMode, setNetMode] = useState<NetMode>('5G');
-  const [vin, setVin] = useState('WAUZZZ8V4KA098765');
-  const [mileage, setMileage] = useState('54200');
-  const [notes, setNotes] = useState('Clean interior. Left rear door repainted previously.');
-  const [capturedAngles, setCapturedAngles] = useState<PhotoAngle[]>([
-    'front',
-    'rear',
-    'left',
-    'right',
-    'front-left',
-    'front-right',
-  ]);
-  const [uploadedMb, setUploadedMb] = useState<number>(14.2);
-  const totalMb = 19.8;
-  const [analyzing, setAnalyzing] = useState(false);
+  const [browserOnline, setBrowserOnline] = useState(true);
+  const [vin, setVin] = useState('');
+  const [decoded, setDecoded] = useState<DecodedVin | null>(null);
+  const [spec, setSpec] = useState<Spec>(EMPTY_SPEC);
+  const [mileage, setMileage] = useState('');
+  const [notes, setNotes] = useState('');
+  const [vehicleId, setVehicleId] = useState<string | null>(null);
+  const [registering, setRegistering] = useState(false);
+  const [jobs, setJobs] = useState<Partial<Record<PhotoAngle, PhotoJob>>>({});
   const [plateBlur, setPlateBlur] = useState(true);
-  const [damages, setDamages] = useState<DamageDetection[]>(INITIAL_AI_DAMAGES);
+  const [damages, setDamages] = useState<DamageDetection[]>([]);
+  const [checklist, setChecklist] = useState(emptyChecklist);
+  const [preview, setPreview] = useState<Omit<Valuation, 'id' | 'createdAt'> | null>(null);
+  const [previewAngle, setPreviewAngle] = useState<PhotoAngle | null>(null);
   const [finalizing, setFinalizing] = useState(false);
-  const [inferenceTimeSec, setInferenceTimeSec] = useState<number>(3.1);
-  const [annotatedPhoto, setAnnotatedPhoto] = useState<string | null>(null);
-  const [liveAiEngine, setLiveAiEngine] = useState<string | null>(null);
+  const [manual, setManual] = useState<{ angle: PhotoAngle; panel: string; type: DamageType }>({
+    angle: 'front',
+    panel: '',
+    type: 'SCRATCH',
+  });
+  const positionRef = useRef<CaptureMetadata>({});
+  const busyRef = useRef(false);
+  // Read through a ref so a routine token renewal does not rerun the lookup and wipe typed details
+  const tokenRef = useRef(token);
+  tokenRef.current = token;
+
+  const online = browserOnline && netMode !== 'OFFLINE';
+  const netRef = useRef({ online, netMode });
+  netRef.current = { online, netMode };
 
   const vinCheck = useMemo(() => validateIso3779Vin(vin), [vin]);
-  const decoded = useMemo(() => decodeVinDeterministic(vin), [vin]);
+  const needsManualEntry = decoded?.source === 'WMI_FALLBACK';
+  const specComplete = Boolean(spec.make.trim() && spec.model.trim() && Number(spec.year) >= 1990);
 
-  const liveValuation = useMemo(() => {
-    return calculateDynamicValuation({
-      make: decoded?.make ?? 'Audi',
-      year: decoded?.year ?? 2020,
-      mileageKm: Number(mileage) || 54200,
-      damages,
-    });
-  }, [decoded, mileage, damages]);
+  const angleList = MANDATORY_ANGLES.map((a) => ({ ...a, job: jobs[a.id] }));
+  const uploading = angleList.some((a) => a.job?.status === 'uploading' || a.job?.status === 'analysing');
+  const doneCount = angleList.filter((a) => a.job?.status === 'done').length;
+  const totalBytes = angleList.reduce((sum, a) => sum + (a.job?.file.size ?? 0), 0);
+  const sentBytes = angleList.reduce((sum, a) => sum + (a.job?.sentBytes ?? 0), 0);
+  const progressPct = totalBytes ? Math.round((sentBytes / totalBytes) * 100) : 0;
+  const pendingDamages = damages.filter((d) => d.confirmedByInspector === null).length;
+  const analysed = angleList.filter((a) => a.job?.inferenceTimeSec !== undefined);
+  const avgInference = analysed.length
+    ? analysed.reduce((sum, a) => sum + (a.job?.inferenceTimeSec ?? 0), 0) / analysed.length
+    : 0;
+  const shownAngle = previewAngle ?? angleList.find((a) => a.job?.annotated)?.id ?? null;
+  const shownImage = shownAngle ? jobs[shownAngle]?.annotated : undefined;
 
-  // Simulate resumable chunked upload (REQ-3.2, REQ-3.3)
   useEffect(() => {
-    if (step !== 2) return;
-    if (netMode === 'OFFLINE') return;
-    const targetMb = Number(((capturedAngles.length / 8) * totalMb).toFixed(1));
-    if (uploadedMb >= targetMb) return;
+    const sync = () => setBrowserOnline(navigator.onLine);
+    sync();
+    window.addEventListener('online', sync);
+    window.addEventListener('offline', sync);
+    return () => {
+      window.removeEventListener('online', sync);
+      window.removeEventListener('offline', sync);
+    };
+  }, []);
 
-    const stepSize = netMode === '5G' ? 1.4 : 0.4;
-    const timer = window.setInterval(() => {
-      setUploadedMb((prev) => {
-        const next = Number(Math.min(targetMb, prev + stepSize).toFixed(1));
-        return next;
+  // REQ-2.2: the server decodes (cache, then NHTSA); unknown VINs fall through to manual entry
+  useEffect(() => {
+    setDecoded(null);
+    setSpec(EMPTY_SPEC);
+    const authToken = tokenRef.current;
+    if (!vinCheck.valid || !authToken) return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await apiFetch<{ decoded: DecodedVin }>(`/api/vin/${vinCheck.normalized}`, { token: authToken });
+        if (cancelled) return;
+        setDecoded(res.decoded);
+        setSpec({
+          make: res.decoded.make,
+          model: res.decoded.model,
+          year: res.decoded.year ? String(res.decoded.year) : '',
+          bodyType: res.decoded.bodyType,
+          engine: res.decoded.engine,
+          fuel: res.decoded.fuel,
+          transmission: res.decoded.transmission,
+        });
+      } catch (err) {
+        if (!cancelled) pushToast('VIN lookup failed', (err as Error).message, 'danger');
+      }
+    }, 400);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [vinCheck.valid, vinCheck.normalized, pushToast]);
+
+  // REQ-3.5: location is optional and only attached when the browser grants it
+  useEffect(() => {
+    if (step !== 2 || !navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        positionRef.current = {
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+          accuracy: coords.accuracy,
+        };
+      },
+      () => {
+        positionRef.current = {};
+      },
+      { timeout: 8000, maximumAge: 60000 }
+    );
+  }, [step]);
+
+  const changeVin = (value: string) => {
+    setVin(value.toUpperCase());
+    setVehicleId(null);
+    setJobs({});
+    setDamages([]);
+    setChecklist(emptyChecklist());
+    setPreviewAngle(null);
+  };
+
+  const patchJob = useCallback((angle: PhotoAngle, patch: Partial<PhotoJob>) => {
+    setJobs((prev) => {
+      const job = prev[angle];
+      return job ? { ...prev, [angle]: { ...job, ...patch } } : prev;
+    });
+  }, []);
+
+  const processPhoto = useCallback(
+    async (angle: PhotoAngle, job: PhotoJob, forVehicle: string, authToken: string) => {
+      try {
+        patchJob(angle, { status: 'uploading', error: undefined });
+        await uploadPhotoResumable(job.file, authToken, {
+          angle,
+          vehicleId: forVehicle,
+          chunkBytes: netRef.current.netMode === 'WEAK_3G' ? 262144 : undefined,
+          metadata: job.metadata,
+          ticket: job.ticket,
+          onTicket: (ticket) => patchJob(angle, { ticket }),
+          onProgress: (sent) => patchJob(angle, { sentBytes: sent }),
+          beforeChunk: async () => {
+            if (netRef.current.netMode === 'WEAK_3G') await new Promise((r) => window.setTimeout(r, 600));
+            if (!netRef.current.online) throw new Error('offline');
+          },
+        });
+
+        patchJob(angle, { status: 'analysing', sentBytes: job.file.size });
+        const form = new FormData();
+        form.append('file', job.file);
+        form.append('angle', angle);
+        form.append('vehicleId', forVehicle);
+        form.append('plateBlur', plateBlur ? 'true' : 'false');
+        const result = await apiUploadFormData<AnalysisResult>('/api/inspections/analyze-photo', form, authToken);
+
+        const stamp = Date.now();
+        setDamages((prev) => [
+          ...prev.filter((d) => !(d.angle === angle && d.source === 'AI')),
+          ...(result.damages ?? []).map((d, i) => ({
+            ...d,
+            id: `${angle}-${stamp}-${i}`,
+            angle,
+            confirmedByInspector: null,
+          })),
+        ]);
+        patchJob(angle, {
+          status: 'done',
+          warnings: result.quality?.warnings ?? [],
+          annotated: result.annotatedImageBase64 ?? undefined,
+          inferenceTimeSec: result.inferenceTimeSec,
+          engine: result.engine,
+          modelVersion: result.modelVersion,
+        });
+      } catch (err) {
+        // A dropped connection leaves the photo queued; it resumes from the last confirmed chunk
+        const dropped = !netRef.current.online || !navigator.onLine;
+        patchJob(angle, dropped ? { status: 'queued' } : { status: 'error', error: (err as Error).message });
+      }
+    },
+    [patchJob, plateBlur]
+  );
+
+  // One photo at a time, oldest angle first
+  useEffect(() => {
+    if (!online || !vehicleId || !token || busyRef.current) return;
+    const next = MANDATORY_ANGLES.find((a) => jobs[a.id]?.status === 'queued');
+    const job = next ? jobs[next.id] : undefined;
+    if (!next || !job) return;
+    busyRef.current = true;
+    void processPhoto(next.id, job, vehicleId, token).finally(() => {
+      busyRef.current = false;
+      setJobs((prev) => ({ ...prev }));
+    });
+  }, [jobs, online, vehicleId, token, processPhoto]);
+
+  const queuePhoto = (angle: PhotoAngle, file: File) => {
+    setDamages((prev) => prev.filter((d) => !(d.angle === angle && d.source === 'AI')));
+    setJobs((prev) => ({
+      ...prev,
+      [angle]: {
+        file,
+        metadata: { capturedAt: new Date(file.lastModified || Date.now()).toISOString(), ...positionRef.current },
+        status: 'queued',
+        sentBytes: 0,
+        warnings: [],
+      },
+    }));
+  };
+
+  const fillWithSamples = async () => {
+    try {
+      for (const angle of angleList.filter((a) => !a.job)) {
+        queuePhoto(angle.id, await createSamplePhoto(angle.id, vinCheck.normalized));
+      }
+    } catch (err) {
+      pushToast('Sample photos failed', (err as Error).message, 'danger');
+    }
+  };
+
+  const registerVehicle = async () => {
+    if (!token || !specComplete || !vinCheck.valid) return;
+    if (vehicleId) {
+      setStep(2);
+      return;
+    }
+    if (!(Number(mileage) >= 0) || mileage === '') {
+      pushToast('Mileage required', 'Enter the odometer reading before taking photos.', 'warning');
+      return;
+    }
+    setRegistering(true);
+    try {
+      const res = await apiFetch<{ vehicle: Vehicle; existing?: boolean }>('/api/vehicles', {
+        method: 'POST',
+        token,
+        body: {
+          vin: vinCheck.normalized,
+          make: spec.make.trim(),
+          model: spec.model.trim(),
+          year: Number(spec.year),
+          bodyType: spec.bodyType,
+          engine: spec.engine || undefined,
+          fuel: spec.fuel,
+          transmission: spec.transmission,
+          mileageKm: Number(mileage),
+          notes,
+        },
       });
+      if (res.vehicle.status === 'IN_AUCTION' || res.vehicle.status === 'SOLD') {
+        pushToast('Vehicle cannot be inspected', 'This VIN is already listed or sold.', 'warning');
+        return;
+      }
+      if (res.existing) {
+        pushToast('VIN already in stock', 'This inspection will be added to the existing record.', 'info');
+      }
+      setVehicleId(res.vehicle.id);
+      bumpDataVersion();
+      setStep(2);
+    } catch (err) {
+      pushToast('Registration failed', (err as Error).message, 'danger');
+    } finally {
+      setRegistering(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!token || !specComplete) {
+      setPreview(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await apiFetch<{ valuation: Omit<Valuation, 'id' | 'createdAt'> }>('/api/valuations/preview', {
+          method: 'POST',
+          token,
+          body: { make: spec.make, year: Number(spec.year), mileageKm: Number(mileage) || 0, damages },
+        });
+        if (!cancelled) setPreview(res.valuation);
+      } catch {
+        if (!cancelled) setPreview(null);
+      }
     }, 350);
-    return () => window.clearInterval(timer);
-  }, [step, netMode, capturedAngles.length, uploadedMb]);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [token, specComplete, spec.make, spec.year, mileage, damages]);
 
-  const toggleAngle = (angle: PhotoAngle) => {
-    setCapturedAngles((prev) =>
-      prev.includes(angle) ? prev.filter((a) => a !== angle) : [...prev, angle]
-    );
-  };
-
-  const captureAllRemaining = () => {
-    setCapturedAngles(MANDATORY_ANGLES.map((a) => a.id));
-  };
-
-  const handleSubmitForAi = () => {
-    if (capturedAngles.length < 8) {
-      pushToast('8 Mandatory Angles Required (REQ-3.1)', 'Capture the remaining corners first.', 'warning');
-      return;
-    }
-    if (netMode === 'OFFLINE') {
-      pushToast('Queued Locally (Offline Mode)', 'Switch back to 5G to resume chunk upload.', 'warning');
-      return;
-    }
-    setAnalyzing(true);
-    setStep(3);
-    setTimeout(() => {
-      setAnalyzing(false);
-    }, 1500);
-  };
-
-  const toggleDamageConfirmation = (id: string, confirm: boolean) => {
-    setDamages((prev) =>
-      prev.map((d) => (d.id === id ? { ...d, confirmedByInspector: confirm } : d))
-    );
+  const setConfirmation = (id: string, confirmed: boolean) => {
+    setDamages((prev) => prev.map((d) => (d.id === id ? { ...d, confirmedByInspector: confirmed } : d)));
   };
 
   const addManualDamage = () => {
-    const newItem: DamageDetection = {
-      id: `man-${Date.now()}`,
-      angle: 'front-left',
-      panel: 'Front-left alloy / fender',
-      type: 'SCRATCH',
-      confidence: 1.0,
-      bbox: { x: 68, y: 54, width: 12, height: 11 },
-      source: 'MANUAL',
-      confirmedByInspector: true,
-      estimatedDeductionGbp: 180,
-    };
-    setDamages((prev) => [...prev, newItem]);
-  };
-
-  const handleRealPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !token) return;
-    if (netMode === 'OFFLINE') {
-      pushToast('Queued Locally (Offline Mode)', 'Photo chunked in queue; switch to 5G to upload.', 'warning');
+    if (!manual.panel.trim()) {
+      pushToast('Panel required', 'Name the panel that is damaged.', 'warning');
       return;
     }
-
-    setAnalyzing(true);
-    setCapturedAngles(MANDATORY_ANGLES.map((a) => a.id));
-    setStep(3);
-
-    try {
-      await uploadPhotoResumable(file, token, {
-        angle: 'front',
-        onProgress: (done, total) => {
-          setUploadedMb(Number(((done / total) * totalMb).toFixed(1)));
-        },
-      });
-
-      const fd = new FormData();
-      fd.append('file', file);
-      fd.append('angle', 'front');
-      fd.append('plateBlur', plateBlur ? 'true' : 'false');
-
-      const aiRes = await apiUploadFormData<{
-        engine?: string;
-        inferenceTimeSec?: number;
-        quality?: { passed: boolean; warnings?: string[] };
-        damages?: DamageDetection[];
-        detections?: DamageDetection[];
-        annotatedImageBase64?: string | null;
-      }>('/api/inspections/analyze-photo', fd, token);
-
-      const resolvedDamages = aiRes.damages ?? aiRes.detections;
-      if (resolvedDamages && resolvedDamages.length > 0) {
-        setDamages(resolvedDamages);
-      }
-      if (typeof aiRes.inferenceTimeSec === 'number') {
-        setInferenceTimeSec(aiRes.inferenceTimeSec);
-      }
-      if (aiRes.annotatedImageBase64) {
-        setAnnotatedPhoto(aiRes.annotatedImageBase64);
-      }
-      setLiveAiEngine(aiRes.engine ?? 'yolov8n-opencv');
-      const qualityWarn = aiRes.quality?.warnings?.[0];
-      pushToast(
-        aiRes.quality?.passed === false ? 'Quality Warning (REQ-3.4)' : 'Live YOLOv8 Analysis Complete',
-        qualityWarn ?? `Analysed ${file.name} in ${aiRes.inferenceTimeSec ?? 1.2} s`,
-        aiRes.quality?.passed === false ? 'warning' : 'success'
-      );
-    } catch (err) {
-      pushToast('Live AI Upload Error', (err as Error).message, 'danger');
-    } finally {
-      setAnalyzing(false);
-      e.target.value = '';
-    }
+    setDamages((prev) => [
+      ...prev,
+      {
+        id: `manual-${Date.now()}`,
+        angle: manual.angle,
+        panel: manual.panel.trim(),
+        type: manual.type,
+        confidence: 1,
+        bbox: { x: 45, y: 45, width: 12, height: 11 },
+        source: 'MANUAL',
+        confirmedByInspector: true,
+        estimatedDeductionGbp: DAMAGE_TYPES.find((t) => t.id === manual.type)?.deduction ?? 200,
+      },
+    ]);
+    setManual((m) => ({ ...m, panel: '' }));
   };
 
+  const blocker =
+    doneCount < MANDATORY_ANGLES.length
+      ? `${MANDATORY_ANGLES.length - doneCount} of 8 angles still missing (REQ-3.1)`
+      : pendingDamages > 0
+      ? `Accept or reject ${pendingDamages} AI finding(s) first (NFR-S1)`
+      : null;
+
   const handleFinalize = async () => {
-    if (!token || !decoded) return;
+    if (!token || !vehicleId || blocker) return;
     setFinalizing(true);
     try {
-      const regRes = await apiFetch<{ vehicle: { id: string } }>('/api/vehicles', {
+      const res = await apiFetch<{ vehicle: Vehicle }>('/api/inspections/complete', {
         method: 'POST',
         token,
         body: {
-          vin: decoded.vin,
-          make: decoded.make,
-          model: decoded.model,
-          year: decoded.year,
-          bodyType: decoded.bodyType,
-          engine: decoded.engine,
-          fuel: decoded.fuel,
-          transmission: decoded.transmission,
-          mileageKm: Number(mileage) || 54200,
+          vehicleId,
           notes,
-        },
-      });
-      await apiFetch('/api/inspections/complete', {
-        method: 'POST',
-        token,
-        body: {
-          vehicleId: regRes.vehicle.id,
-          notes,
+          mileageKm: Number(mileage),
           plateBlurEnabled: plateBlur,
-          inferenceTimeSec,
-          checklist: { tyres: 'OK', lights: 'OK', interior: 'OK', engineBay: 'OK' },
+          inferenceTimeSec: Number(avgInference.toFixed(2)),
+          modelVersion: analysed[0]?.job?.modelVersion,
+          checklist,
           damages,
         },
       });
       bumpDataVersion();
       pushToast(
-        'Inspection Finalized & Synced',
-        `${decoded.year} ${decoded.make} ${decoded.model} added to Inventory with AI Valuation ${formatMoney(liveValuation.suggestedPrice, currency, exchangeRate)}`,
+        'Inspection finalized',
+        `${res.vehicle.year} ${res.vehicle.make} ${res.vehicle.model} · ${formatMoney(
+          res.vehicle.valuation?.suggestedPrice ?? 0,
+          currency,
+          exchangeRate
+        )}`,
         'success'
       );
       setRoute('inventory');
@@ -262,7 +465,7 @@ export const InspectorMobileStudioPage: React.FC = () => {
     }
   };
 
-  const progressPct = Math.min(100, Math.round((uploadedMb / totalMb) * 100));
+  const title = decoded && specComplete ? `${spec.make} ${spec.model} ${spec.year}` : 'VIN entry';
 
   return (
     <div className="flex flex-col gap-3 lg:h-full">
@@ -280,45 +483,47 @@ export const InspectorMobileStudioPage: React.FC = () => {
         </div>
 
         {/* Network Condition Simulator */}
-        <div role="radiogroup" aria-label="Network" className="flex h-8 items-center rounded-[var(--r-md)] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-0.5 text-xs">
-          {(
-            [
-              { id: '5G', label: '5G Online', icon: Wifi },
-              { id: 'WEAK_3G', label: 'Weak 3G', icon: Signal },
-              { id: 'OFFLINE', label: 'Offline Yard', icon: WifiOff },
-            ] as const
-          ).map((item) => {
-            const Icon = item.icon;
-            const active = netMode === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                onClick={() => setNetMode(item.id)}
-                className={`inline-flex h-full items-center gap-1.5 rounded-[3px] px-2.5 transition-colors duration-100 ${
-                  active
-                    ? 'bg-[var(--bg-surface-subtle)] font-medium text-[var(--ink-primary)]'
-                    : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
-                }`}
-              >
-                <Icon
-                  className={`h-3.5 w-3.5 ${
-                    !active
-                      ? 'text-[var(--ink-muted)]'
-                      : item.id === 'OFFLINE'
-                      ? 'text-[var(--danger)]'
-                      : item.id === 'WEAK_3G'
-                      ? 'text-[var(--warning)]'
-                      : 'text-[var(--success)]'
+        {DEMO_MODE && (
+          <div role="radiogroup" aria-label="Network" className="flex h-8 items-center rounded-[var(--r-md)] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-0.5 text-xs">
+            {(
+              [
+                { id: '5G', label: '5G Online', icon: Wifi },
+                { id: 'WEAK_3G', label: 'Weak 3G', icon: Signal },
+                { id: 'OFFLINE', label: 'Offline Yard', icon: WifiOff },
+              ] as const
+            ).map((item) => {
+              const Icon = item.icon;
+              const active = netMode === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => setNetMode(item.id)}
+                  className={`inline-flex h-full items-center gap-1.5 rounded-[3px] px-2.5 transition-colors duration-100 ${
+                    active
+                      ? 'bg-[var(--bg-surface-subtle)] font-medium text-[var(--ink-primary)]'
+                      : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
                   }`}
-                />
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
+                >
+                  <Icon
+                    className={`h-3.5 w-3.5 ${
+                      !active
+                        ? 'text-[var(--ink-muted)]'
+                        : item.id === 'OFFLINE'
+                        ? 'text-[var(--danger)]'
+                        : item.id === 'WEAK_3G'
+                        ? 'text-[var(--warning)]'
+                        : 'text-[var(--success)]'
+                    }`}
+                  />
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Main Split: Interactive Phone Frame + Live Pipeline Telemetry */}
@@ -328,14 +533,14 @@ export const InspectorMobileStudioPage: React.FC = () => {
           <div className="flex w-full max-w-[330px] flex-col overflow-hidden rounded-[28px] border-[6px] lg:h-full lg:max-h-[680px] lg:min-h-[26rem] border-[#000] ring-1 ring-[var(--border-strong)] bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
             {/* Phone Status Bar */}
             <div className="flex items-center justify-between bg-[var(--bg-surface)] px-5 py-1 text-[11px] font-semibold text-[var(--ink-primary)]">
-              <span className="font-mono-num">09:41</span>
+              <span className="font-mono-num">DriveHub</span>
               <span className="flex items-center gap-1.5 font-mono-num">
-                {netMode === 'OFFLINE' ? (
+                {!online ? (
                   <span className="text-[var(--danger)]">OFFLINE</span>
                 ) : netMode === 'WEAK_3G' ? (
-                  <span className="text-[var(--warning)]">3G · 1 bar</span>
+                  <span className="text-[var(--warning)]">Weak signal</span>
                 ) : (
-                  <span className="text-[var(--success)]">5G · 82%</span>
+                  <span className="text-[var(--success)]">Online</span>
                 )}
               </span>
             </div>
@@ -349,10 +554,10 @@ export const InspectorMobileStudioPage: React.FC = () => {
                       ? 'New Inspection'
                       : step === 2
                       ? 'Capture 8 Angles'
-                      : 'AI Damage Report'}
+                      : 'Damage report'}
                   </div>
                   <div className="text-[11px] text-[var(--ink-muted)]">
-                    Step {step} of 3 · {decoded ? `${decoded.make} ${decoded.model} ${decoded.year}` : 'VIN Scan'}
+                    Step {step} of 3 · {title}
                   </div>
                 </div>
                 <div className="flex gap-1">
@@ -361,6 +566,7 @@ export const InspectorMobileStudioPage: React.FC = () => {
                       key={s}
                       type="button"
                       onClick={() => setStep(s as 1 | 2 | 3)}
+                      disabled={s > 1 && !vehicleId}
                       className={`h-1.5 w-6 rounded-full transition-colors ${
                         step === s ? 'bg-[var(--brand)]' : 'bg-[var(--border-strong)]'
                       }`}
@@ -374,288 +580,357 @@ export const InspectorMobileStudioPage: React.FC = () => {
             {/* Mobile Screen Content */}
             <div className="min-h-[24rem] space-y-2 p-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
               {step === 1 && (
-                <motion.div
-                  initial={{ opacity: 0, x: -8 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  className="space-y-2"
-                >
+                <motion.div initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }} className="space-y-2">
                   <div>
-                    <label className="text-[11px] font-semibold text-[var(--ink-muted)]">
+                    <label htmlFor="insp-vin" className="text-[11px] font-semibold text-[var(--ink-muted)]">
                       VIN (17 characters · ISO 3779)
                     </label>
-                    <div className="mt-1 flex gap-1.5">
-                      <input
-                        type="text"
-                        maxLength={17}
-                        value={vin}
-                        onChange={(e) => setVin(e.target.value.toUpperCase())}
-                        className="flex-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 font-mono-num text-xs font-semibold uppercase text-[var(--ink-primary)]"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setVin('WAUZZZ8V4KA098765')}
-                        className="inline-flex items-center gap-1 rounded-md bg-[var(--warning-bg)] px-3 text-xs font-semibold text-[var(--brand)]"
-                      >
-                        <ScanLine className="h-3.5 w-3.5" />
-                        Scan
-                      </button>
-                    </div>
-                    {!vinCheck.valid && (
+                    <input
+                      id="insp-vin"
+                      type="text"
+                      maxLength={17}
+                      value={vin}
+                      disabled={uploading}
+                      onChange={(e) => changeVin(e.target.value)}
+                      className={`${fieldClass} mt-1 font-mono-num font-semibold uppercase`}
+                    />
+                    {vin.length > 0 && !vinCheck.valid && (
                       <p className="mt-1 text-[11px] font-medium text-[var(--danger)]">{vinCheck.error}</p>
                     )}
                   </div>
 
-                  {/* Quick sample VIN chips */}
-                  <div className="flex flex-wrap gap-1">
-                    {['WAUZZZ8V4KA098765', 'WVWZZZ1KZ8W123456', 'WDD2050041R456789'].map((sample) => (
-                      <button
-                        key={sample}
-                        type="button"
-                        onClick={() => setVin(sample)}
-                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 font-mono-num text-[10px] text-[var(--ink-secondary)] hover:border-[var(--brand)]"
-                      >
-                        {sample.slice(0, 6)}…{sample.slice(-4)}
-                      </button>
-                    ))}
-                  </div>
+                  {DEMO_MODE && (
+                    <div className="flex flex-wrap gap-1">
+                      {SAMPLE_VINS.map((sample) => (
+                        <button
+                          key={sample}
+                          type="button"
+                          onClick={() => changeVin(sample)}
+                          disabled={uploading}
+                          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 font-mono-num text-[10px] text-[var(--ink-secondary)] hover:border-[var(--brand)]"
+                        >
+                          {sample.slice(0, 6)}…{sample.slice(-4)}
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
                   {decoded && (
                     <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2">
-                      <div className="mb-1 flex items-center justify-between">
+                      <div className="mb-1 flex items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-[var(--ink-primary)]">
-                          Decoded Vehicle
+                          {needsManualEntry ? 'Enter details manually' : 'Decoded vehicle'}
                         </span>
-                        <span className="rounded-full bg-[var(--success-bg)] px-2 py-0.5 font-mono-num text-[10px] font-semibold text-[var(--success)]">
-                          VIN valid
+                        <span
+                          className={`rounded-full px-2 py-0.5 font-mono-num text-[10px] font-semibold ${
+                            needsManualEntry
+                              ? 'bg-[var(--warning-bg)] text-[var(--warning)]'
+                              : 'bg-[var(--success-bg)] text-[var(--success)]'
+                          }`}
+                        >
+                          {needsManualEntry ? 'Decoder unavailable' : decoded.checkDigitValid ? 'Check digit OK' : 'VIN valid'}
                         </span>
                       </div>
-                      <div className="divide-y divide-dashed divide-[var(--border-subtle)] text-xs">
-                        <div className="flex justify-between py-0.5">
-                          <span className="text-[var(--ink-muted)]">Make</span>
-                          <strong>{decoded.make}</strong>
+                      {needsManualEntry ? (
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {(['make', 'model', 'year', 'engine'] as const).map((key) => (
+                            <input
+                              key={key}
+                              type={key === 'year' ? 'number' : 'text'}
+                              value={spec[key]}
+                              disabled={Boolean(vehicleId)}
+                              onChange={(e) => setSpec((p) => ({ ...p, [key]: e.target.value }))}
+                              placeholder={key[0].toUpperCase() + key.slice(1)}
+                              aria-label={key}
+                              className={fieldClass}
+                            />
+                          ))}
+                          {(
+                            [
+                              ['bodyType', ['Hatchback', 'Saloon', 'SUV', 'Crossover', 'Liftback', 'Pickup']],
+                              ['fuel', ['Petrol', 'Diesel', 'Hybrid', 'Electric', 'LPG']],
+                              ['transmission', ['Automatic', 'Manual']],
+                            ] as const
+                          ).map(([key, options]) => (
+                            <select
+                              key={key}
+                              value={spec[key]}
+                              disabled={Boolean(vehicleId)}
+                              onChange={(e) => setSpec((p) => ({ ...p, [key]: e.target.value }))}
+                              aria-label={key}
+                              className={fieldClass}
+                            >
+                              {options.map((o) => (
+                                <option key={o}>{o}</option>
+                              ))}
+                            </select>
+                          ))}
                         </div>
-                        <div className="flex justify-between py-0.5">
-                          <span className="text-[var(--ink-muted)]">Model</span>
-                          <strong>{decoded.model}</strong>
+                      ) : (
+                        <div className="divide-y divide-dashed divide-[var(--border-subtle)] text-xs">
+                          {(
+                            [
+                              ['Make', spec.make],
+                              ['Model', spec.model],
+                              ['Year', spec.year],
+                              ['Engine', spec.engine],
+                            ] as const
+                          ).map(([label, value]) => (
+                            <div key={label} className="flex justify-between py-0.5">
+                              <span className="text-[var(--ink-muted)]">{label}</span>
+                              <strong>{value}</strong>
+                            </div>
+                          ))}
                         </div>
-                        <div className="flex justify-between py-0.5">
-                          <span className="text-[var(--ink-muted)]">Year</span>
-                          <strong className="font-mono-num">{decoded.year}</strong>
-                        </div>
-                        <div className="flex justify-between py-0.5">
-                          <span className="text-[var(--ink-muted)]">Engine</span>
-                          <strong>{decoded.engine}</strong>
-                        </div>
-                      </div>
+                      )}
                     </div>
                   )}
 
                   <div>
-                    <label className="text-[11px] font-semibold text-[var(--ink-muted)]">Mileage (km)</label>
+                    <label htmlFor="insp-km" className="text-[11px] font-semibold text-[var(--ink-muted)]">
+                      Mileage (km)
+                    </label>
                     <input
+                      id="insp-km"
                       type="number"
+                      min={0}
                       value={mileage}
                       onChange={(e) => setMileage(e.target.value)}
-                      className="mt-1 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 font-mono-num text-xs font-semibold text-[var(--ink-primary)]"
+                      className={`${fieldClass} mt-1 font-mono-num font-semibold`}
                     />
                   </div>
 
                   <div>
-                    <label className="text-[11px] font-semibold text-[var(--ink-muted)]">Inspector Notes</label>
+                    <label htmlFor="insp-notes" className="text-[11px] font-semibold text-[var(--ink-muted)]">
+                      Inspector notes
+                    </label>
                     <textarea
+                      id="insp-notes"
                       rows={2}
                       value={notes}
                       onChange={(e) => setNotes(e.target.value)}
-                      className="mt-1 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--ink-primary)]"
+                      className={`${fieldClass} mt-1`}
                     />
                   </div>
 
                   <button
                     type="button"
-                    disabled={!decoded}
-                    onClick={() => setStep(2)}
+                    disabled={!decoded || !specComplete || mileage === '' || registering || !online}
+                    onClick={registerVehicle}
                     className="w-full rounded-md bg-[var(--brand)] py-2 text-xs font-semibold text-white transition-transform active:translate-y-px disabled:opacity-45"
                   >
-                    Continue to 8-Angle Photos →
+                    {registering ? 'Registering…' : 'Continue to 8-angle photos →'}
                   </button>
                 </motion.div>
               )}
 
               {step === 2 && (
-                <motion.div
-                  initial={{ opacity: 0, x: 8 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  className="space-y-2"
-                >
+                <motion.div initial={{ opacity: 0, x: 8 }} animate={{ opacity: 1, x: 0 }} className="space-y-2">
                   <div className="grid grid-cols-2 gap-2">
-                    {MANDATORY_ANGLES.map((ang) => {
-                      const done = capturedAngles.includes(ang.id);
+                    {angleList.map(({ id, labelEn, labelTr, job }) => {
+                      const busy = job?.status === 'uploading' || job?.status === 'analysing';
                       return (
-                        <button
-                          key={ang.id}
-                          type="button"
-                          onClick={() => toggleAngle(ang.id)}
-                          className={`flex h-11 flex-col items-center justify-center rounded-md border-2 text-xs font-semibold transition-colors active:translate-y-px ${
-                            done
+                        <label
+                          key={id}
+                          className={`flex h-11 cursor-pointer flex-col items-center justify-center rounded-md border-2 text-xs font-semibold transition-colors ${
+                            job?.status === 'done'
                               ? 'border-[var(--success)]/30 bg-[var(--success-bg)] text-[var(--success)]'
+                              : job?.status === 'error'
+                              ? 'border-[var(--danger)]/40 bg-[var(--danger-bg)] text-[var(--danger)]'
                               : 'border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] hover:border-[var(--brand)]'
                           }`}
                         >
-                          {done ? (
-                            <span className="inline-flex items-center gap-1">
+                          <span className="inline-flex items-center gap-1">
+                            {job?.status === 'done' ? (
                               <Check className="h-3.5 w-3.5" />
-                              {ang.labelEn}
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1">
-                              <Camera className="h-3.5 w-3.5" />+ {ang.labelEn}
+                            ) : busy ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : job?.status === 'error' ? (
+                              <RotateCcw className="h-3.5 w-3.5" />
+                            ) : (
+                              <Camera className="h-3.5 w-3.5" />
+                            )}
+                            {lang === 'tr' ? labelTr : labelEn}
+                          </span>
+                          {job && job.status !== 'done' && (
+                            <span className="text-[10px] font-medium">
+                              {job.status === 'uploading'
+                                ? `${Math.round((job.sentBytes / job.file.size) * 100)}%`
+                                : job.status}
                             </span>
                           )}
-                        </button>
+                          {job?.warnings[0] && (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] text-[var(--warning)]">
+                              <AlertTriangle className="h-3 w-3" /> quality
+                            </span>
+                          )}
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp"
+                            capture="environment"
+                            disabled={busy}
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) queuePhoto(id, file);
+                              e.target.value = '';
+                            }}
+                            className="sr-only"
+                          />
+                        </label>
                       );
                     })}
                   </div>
 
-                  {/* Resumable Chunk Progress Card (REQ-3.2, REQ-3.3) */}
+                  {/* Resumable chunk progress (REQ-3.2, REQ-3.3) */}
                   <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
                     <div className="flex items-center justify-between text-xs font-semibold">
-                      <span>Uploading {capturedAngles.length} / 8</span>
+                      <span>{doneCount} / 8 angles analysed</span>
                       <span className="font-mono-num text-[var(--ink-muted)]">
-                        {uploadedMb.toFixed(1)} / {totalMb} MB
+                        {megabytes(sentBytes)} / {megabytes(totalBytes)} MB
                       </span>
                     </div>
                     <div className="mt-2 h-2 overflow-hidden rounded-full bg-[var(--border-subtle)]">
                       <div
                         style={{ width: `${progressPct}%` }}
-                        className={`h-full transition-colors duration-300 ${
-                          netMode === 'OFFLINE' ? 'bg-[var(--warning)]' : 'bg-[var(--success)]'
-                        }`}
+                        className={`h-full transition-all duration-300 ${online ? 'bg-[var(--success)]' : 'bg-[var(--warning)]'}`}
                       />
                     </div>
-                    {netMode !== '5G' && (
+                    {!online && (
                       <div className="mt-2 flex items-start gap-1.5 text-[11px] font-medium text-[var(--warning)]">
                         <CloudOff className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                        {netMode === 'OFFLINE'
-                          ? 'Offline — 5 MB chunks queued locally and will auto-resume when signal returns.'
-                          : 'Weak 3G — multipart resumable chunks throttled safely.'}
+                        Offline. Photos stay queued and resume from the last confirmed chunk.
                       </div>
                     )}
+                    {angleList
+                      .filter((a) => a.job?.error || a.job?.warnings[0])
+                      .map((a) => (
+                        <p key={a.id} className="mt-1.5 text-[11px] text-[var(--warning)]">
+                          <strong>{a.labelEn}:</strong> {a.job?.error ?? a.job?.warnings[0]}
+                        </p>
+                      ))}
                   </div>
 
-                  <div className="space-y-2">
-                    <label className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-md border border-[var(--brand)]/50 bg-[var(--brand)]/12 py-2 text-xs font-semibold text-[var(--brand)] transition-colors hover:bg-[var(--brand)]/20">
-                      <Camera className="h-3.5 w-3.5" />
-                      Upload Real Car Photo (Live YOLOv8 + Chunked API)
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={handleRealPhotoUpload}
-                        className="hidden"
-                      />
-                    </label>
-                    {capturedAngles.length < 8 && (
-                      <button
-                        type="button"
-                        onClick={captureAllRemaining}
-                        className="w-full rounded-md border border-[var(--ink-primary)] bg-[var(--bg-surface)] py-2.5 text-xs font-semibold text-[var(--ink-primary)]"
-                      >
-                        Capture Remaining {8 - capturedAngles.length} Angles (1920×1080)
-                      </button>
-                    )}
+                  <button
+                    type="button"
+                    aria-pressed={plateBlur}
+                    onClick={() => setPlateBlur((p) => !p)}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--success)]"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    Plate and face blur: {plateBlur ? 'ON' : 'OFF'}
+                  </button>
+                  {DEMO_MODE && angleList.some((a) => !a.job) && (
                     <button
                       type="button"
-                      onClick={handleSubmitForAi}
-                      className="w-full rounded-md bg-[var(--brand)] py-2 text-xs font-semibold text-white transition-transform active:translate-y-px"
+                      onClick={fillWithSamples}
+                      className="w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] py-2 text-xs font-semibold text-[var(--ink-primary)]"
                     >
-                      Submit for YOLOv8 AI Analysis →
+                      Fill the remaining angles with sample photos
                     </button>
-                  </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setStep(3)}
+                    disabled={doneCount === 0}
+                    className="w-full rounded-md bg-[var(--brand)] py-2 text-xs font-semibold text-white transition-transform active:translate-y-px disabled:opacity-45"
+                  >
+                    Review findings →
+                  </button>
                 </motion.div>
               )}
 
               {step === 3 && (
-                <motion.div
-                  initial={{ opacity: 0, x: 8 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  className="space-y-2"
-                >
-                  {annotatedPhoto ? (
+                <motion.div initial={{ opacity: 0, x: 8 }} animate={{ opacity: 1, x: 0 }} className="space-y-2">
+                  {shownImage ? (
                     <div className="overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-                      <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3 py-1.5 text-[10px] font-mono-num text-[var(--ink-secondary)]">
-                        <span>YOLOv8 + OpenCV Annotated Frame ({liveAiEngine ?? 'live'})</span>
-                        <button
-                          type="button"
-                          onClick={() => setAnnotatedPhoto(null)}
-                          className="text-[var(--brand)] hover:underline"
+                      <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-1.5 font-mono-num text-[10px] text-[var(--ink-secondary)]">
+                        <span>Annotated frame (REQ-4.4)</span>
+                        <select
+                          value={shownAngle ?? ''}
+                          onChange={(e) => setPreviewAngle(e.target.value as PhotoAngle)}
+                          aria-label="Photo angle"
+                          className="rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[10px]"
                         >
-                          Switch to 8-Angle Stage
-                        </button>
+                          {angleList
+                            .filter((a) => a.job?.annotated)
+                            .map((a) => (
+                              <option key={a.id} value={a.id}>
+                                {a.labelEn}
+                              </option>
+                            ))}
+                        </select>
                       </div>
                       {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={annotatedPhoto}
-                        alt="YOLOv8 annotated vehicle inspection"
-                        className="max-h-48 w-full object-cover"
-                      />
+                      <img src={shownImage} alt={`Annotated ${shownAngle} view`} className="max-h-48 w-full object-contain" />
                     </div>
                   ) : (
                     <VehicleStage
-                      make={decoded?.make ?? 'Audi'}
-                      model={decoded?.model ?? 'A3 Sportback'}
-                      year={decoded?.year ?? 2020}
-                      bodyType={decoded?.bodyType ?? 'Hatchback'}
+                      make={spec.make}
+                      model={spec.model}
+                      year={Number(spec.year)}
+                      bodyType={spec.bodyType}
                       damages={damages}
-                      scanning={analyzing}
                       plateBlur={plateBlur}
                       compact
                     />
                   )}
 
-                  <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
+                  <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
                     <div className="mb-2 flex items-center justify-between">
                       <span className="text-xs font-semibold text-[var(--ink-primary)]">
-                        Detected Damage ({damages.filter((d) => d.confirmedByInspector !== false).length})
+                        Damage ({damages.filter((d) => d.confirmedByInspector !== false).length})
                       </span>
-                      <span className="font-mono-num text-[10px] font-semibold text-[var(--success)]">
-                        {analyzing ? 'Scanning GPU…' : `Analysed in ${inferenceTimeSec.toFixed(2)} s`}
-                      </span>
+                      {analysed.length > 0 && (
+                        <span className="font-mono-num text-[10px] font-semibold text-[var(--success)]">
+                          {avgInference.toFixed(2)} s per photo
+                        </span>
+                      )}
                     </div>
 
-                    <div className="space-y-2">
+                    <div className="space-y-1.5">
+                      {damages.length === 0 && (
+                        <p className="text-[11px] text-[var(--ink-muted)]">No damage recorded.</p>
+                      )}
                       {damages.map((d) => {
                         const rejected = d.confirmedByInspector === false;
                         return (
                           <div
                             key={d.id}
-                            className={`flex items-center justify-between rounded-md border px-2.5 py-2 text-xs ${
+                            className={`flex items-center justify-between gap-1 rounded-md border px-2 py-1.5 text-xs ${
                               rejected
-                                ? 'border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] opacity-50 line-through'
-                                : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]'
+                                ? 'border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] opacity-60'
+                                : d.confirmedByInspector === null
+                                ? 'border-[var(--warning-line)] bg-[var(--bg-surface)]'
+                                : 'border-[var(--success-line)] bg-[var(--bg-surface)]'
                             }`}
                           >
-                            <div className="min-w-0">
-                              <span
-                                className={`mr-1.5 rounded px-1.5 py-0.5 font-mono-num text-[10px] font-semibold ${
-                                  d.type === 'DENT'
-                                    ? 'bg-[var(--danger-bg)] text-[var(--danger)]'
-                                    : 'bg-[var(--warning-bg)] text-[var(--warning)]'
-                                }`}
-                              >
+                            <div className={`min-w-0 ${rejected ? 'line-through' : ''}`}>
+                              <span className="mr-1.5 rounded bg-[var(--warning-bg)] px-1.5 py-0.5 font-mono-num text-[10px] font-semibold text-[var(--warning)]">
                                 {d.type}
                               </span>
                               <span className="font-medium text-[var(--ink-primary)]">{d.panel}</span>
-                            </div>
-                            <div className="flex items-center gap-1">
-                              <span className="font-mono-num text-[11px] font-semibold text-[var(--ink-secondary)]">
-                                {Math.round(d.confidence * 100)}%
+                              <span className="ml-1 font-mono-num text-[10px] text-[var(--ink-muted)]">
+                                {d.source === 'MANUAL' ? 'manual' : `${Math.round(d.confidence * 100)}%`}
                               </span>
+                            </div>
+                            <div className="flex shrink-0 items-center">
                               <button
                                 type="button"
-                                onClick={() => toggleDamageConfirmation(d.id, !rejected ? false : true)}
-                                className="rounded-md p-1 text-[var(--ink-muted)] hover:bg-[var(--bg-surface-subtle)] hover:text-[var(--danger)]"
-                                title={rejected ? 'Restore detection' : 'Mark false positive'}
+                                onClick={() => setConfirmation(d.id, true)}
+                                aria-pressed={d.confirmedByInspector === true}
+                                aria-label={`Confirm ${d.type} on ${d.panel}`}
+                                className="rounded-md p-1 text-[var(--ink-muted)] hover:text-[var(--success)] aria-pressed:text-[var(--success)]"
                               >
-                                {rejected ? <Check className="h-3.5 w-3.5 text-[var(--success)]" /> : <X className="h-3.5 w-3.5" />}
+                                <Check className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmation(d.id, false)}
+                                aria-pressed={rejected}
+                                aria-label={`Mark ${d.type} on ${d.panel} as false positive`}
+                                className="rounded-md p-1 text-[var(--ink-muted)] hover:text-[var(--danger)] aria-pressed:text-[var(--danger)]"
+                              >
+                                <X className="h-3.5 w-3.5" />
                               </button>
                             </div>
                           </div>
@@ -663,49 +938,63 @@ export const InspectorMobileStudioPage: React.FC = () => {
                       })}
                     </div>
 
-                    <div className="mt-2.5 flex items-center justify-between border-t border-[var(--border-subtle)] pt-2 text-[11px]">
+                    <div className="mt-2 grid grid-cols-2 gap-1.5 border-t border-[var(--border-subtle)] pt-2">
+                      <select
+                        value={manual.angle}
+                        onChange={(e) => setManual((m) => ({ ...m, angle: e.target.value as PhotoAngle }))}
+                        aria-label="Manual damage angle"
+                        className={fieldClass}
+                      >
+                        {MANDATORY_ANGLES.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.labelEn}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={manual.type}
+                        onChange={(e) => setManual((m) => ({ ...m, type: e.target.value as DamageType }))}
+                        aria-label="Manual damage type"
+                        className={fieldClass}
+                      >
+                        {DAMAGE_TYPES.map((t) => (
+                          <option key={t.id}>{t.id}</option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        value={manual.panel}
+                        onChange={(e) => setManual((m) => ({ ...m, panel: e.target.value }))}
+                        placeholder="Panel, e.g. rear bumper"
+                        aria-label="Manual damage panel"
+                        className={fieldClass}
+                      />
                       <button
                         type="button"
                         onClick={addManualDamage}
-                        className="inline-flex items-center gap-1 font-semibold text-[var(--ink-primary)] hover:text-[var(--brand)]"
+                        className="inline-flex items-center justify-center gap-1 rounded-md border border-[var(--border-strong)] text-xs font-semibold text-[var(--ink-primary)]"
                       >
                         <Plus className="h-3.5 w-3.5" />
-                        Add manual damage
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPlateBlur((p) => !p)}
-                        className="inline-flex items-center gap-1 font-semibold text-[var(--success)]"
-                      >
-                        <ShieldCheck className="h-3.5 w-3.5" />
-                        Plate Blur: {plateBlur ? 'ON' : 'OFF'}
+                        Add damage
                       </button>
                     </div>
                   </div>
 
-                  {/* Live Recalculated Price Card */}
-                  <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
-                    <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-                      Suggested Price (Updates Live)
+                  <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2">
+                    <div className="text-xs font-semibold text-[var(--ink-primary)]">
+                      {lang === 'tr' ? 'Kontrol listesi' : 'Condition checklist'}
                     </div>
-                    <div className="mt-0.5 flex items-baseline gap-2">
-                      <span className="font-mono-num text-2xl font-semibold text-[var(--ink-primary)]">
-                        {formatMoney(liveValuation.suggestedPrice, currency, exchangeRate)}
-                      </span>
-                      <span className="font-mono-num text-[11px] text-[var(--ink-muted)]">
-                        range {formatMoney(liveValuation.minPrice, currency, exchangeRate)} –{' '}
-                        {formatMoney(liveValuation.maxPrice, currency, exchangeRate)}
-                      </span>
-                    </div>
+                    <ChecklistEditor value={checklist} lang={lang} onChange={setChecklist} />
                   </div>
 
+                  {blocker && <p className="text-[11px] font-medium text-[var(--warning)]">{blocker}</p>}
                   <button
                     type="button"
-                    disabled={finalizing || analyzing}
+                    disabled={finalizing || Boolean(blocker) || !online}
                     onClick={handleFinalize}
                     className="w-full rounded-md bg-[var(--brand)] py-2 text-xs font-semibold text-white transition-transform active:translate-y-px disabled:opacity-50"
                   >
-                    {finalizing ? 'Finalizing & Syncing…' : 'Confirm & Finalize Report ✓'}
+                    {finalizing ? 'Finalizing…' : 'Confirm and finalize report ✓'}
                   </button>
                 </motion.div>
               )}
@@ -736,30 +1025,28 @@ export const InspectorMobileStudioPage: React.FC = () => {
             <ol className="divide-y divide-[var(--border-subtle)] text-xs">
               {[
                 {
-                  title: '1. VIN Decoder Adapter (ISO 3779)',
-                  status: decoded ? 'VALIDATED & DECODED' : 'AWAITING VALID VIN',
-                  ok: Boolean(decoded),
-                  detail: decoded
-                    ? `${decoded.vin} → ${decoded.year} ${decoded.make} ${decoded.model} (${decoded.fromCache ? 'vin_cache hit' : 'NHTSA vPIC'})`
-                    : 'Enter a 17-character VIN without I, O, or Q.',
+                  title: '1. VIN decoder (ISO 3779)',
+                  status: !decoded ? 'AWAITING VALID VIN' : needsManualEntry ? 'MANUAL ENTRY' : 'VALIDATED & DECODED',
+                  ok: Boolean(decoded) && !needsManualEntry,
+                  detail: !decoded
+                    ? 'Enter a 17-character VIN without I, O, or Q.'
+                    : needsManualEntry
+                    ? 'No decoder knows this VIN. The record is queued and retried every hour.'
+                    : `${vinCheck.normalized} → ${spec.year} ${spec.make} ${spec.model} (${decoded.source})`,
                 },
                 {
-                  title: '2. Multipart S3/R2 Chunk Queue (5 MB chunks)',
-                  status:
-                    netMode === 'OFFLINE'
-                      ? 'PAUSED · LOCAL QUEUE'
-                      : `${capturedAngles.length}/8 ANGLES · ${progressPct}%`,
-                  ok: capturedAngles.length === 8 && netMode !== 'OFFLINE',
-                  detail:
-                    netMode === 'OFFLINE'
-                      ? 'Network dropped! Toggle back to 5G Online to watch upload auto-resume from last confirmed byte.'
-                      : 'Pre-signed URLs expire in 15 min (NFR-SEC6).',
+                  title: '2. Signed chunk upload',
+                  status: !online ? 'PAUSED · LOCAL QUEUE' : `${doneCount}/8 ANGLES · ${progressPct}%`,
+                  ok: doneCount === 8 && online,
+                  detail: 'Each chunk goes to its own signed address that expires after 15 minutes (NFR-SEC6).',
                 },
                 {
-                  title: '3. YOLOv8 GPU Inference & Privacy Blur',
-                  status: step === 3 ? (analyzing ? 'RUNNING ON RTX 4060' : 'COMPLETED IN 3.1 s') : 'IDLE',
-                  ok: step === 3 && !analyzing,
-                  detail: `Plate/face blur ${plateBlur ? 'enabled' : 'disabled'} (REQ-4.7 · TRNC Law 89/2007). Human inspector confirmation required before auction (NFR-S1).`,
+                  title: '3. Damage detection and privacy blur',
+                  status: analysed.length ? `${analysed.length} PHOTO(S) · ${avgInference.toFixed(2)} s AVG` : 'IDLE',
+                  ok: analysed.length === 8,
+                  detail: `${analysed[0]?.job?.modelVersion ?? 'Model reported after the first photo'} · plate/face blur ${
+                    plateBlur ? 'on' : 'off'
+                  } (REQ-4.7). An inspector confirms every finding (NFR-S1).`,
                 },
               ].map((row) => (
                 <li key={row.title} className="px-4 py-2.5">
@@ -787,14 +1074,19 @@ export const InspectorMobileStudioPage: React.FC = () => {
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-[var(--ink-primary)]">
                 {lang === 'tr' ? 'Anlık değerleme' : 'Live valuation'}{' '}
-                <span className="font-mono-num text-[11px] font-normal text-[var(--ink-muted)]">{liveValuation.modelVersion}</span>
+                <span className="font-mono-num text-[11px] font-normal text-[var(--ink-muted)]">{preview?.modelVersion}</span>
               </h3>
               <span className="font-mono-num text-lg font-medium text-[var(--ink-primary)]">
-                {formatMoney(liveValuation.suggestedPrice, currency, exchangeRate)}
+                {preview ? formatMoney(preview.suggestedPrice, currency, exchangeRate) : '—'}
               </span>
             </div>
             <div className="mt-3 space-y-2 border-t border-[var(--border-subtle)] pt-3 text-xs">
-              {liveValuation.factors.map((f, i) => (
+              {!preview && (
+                <p className="text-[var(--ink-muted)]">
+                  {lang === 'tr' ? 'Araç bilgileri girilince hesaplanır.' : 'Calculated once the vehicle details are in.'}
+                </p>
+              )}
+              {preview?.factors.map((f, i) => (
                 <div key={i} className="flex justify-between">
                   <span className="text-[var(--ink-secondary)]">{f.label}</span>
                   <span

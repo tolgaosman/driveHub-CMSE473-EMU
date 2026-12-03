@@ -55,15 +55,23 @@ export async function apiUploadFormData<T>(
   return parseResponse<T>(res, 'Upload failed');
 }
 
-export interface ChunkUploadSession {
-  id: string;
-  angle: string;
-  totalChunks: number;
-  receivedChunks: number[];
-  status: string;
-  expiresAt: string;
+export interface UploadTicket {
+  uploadId: string;
+  chunkSizeBytes: number;
+  chunkUrls: string[];
 }
 
+export interface CaptureMetadata {
+  capturedAt?: string;
+  latitude?: number;
+  longitude?: number;
+  accuracy?: number;
+}
+
+/**
+ * REQ-3.2 / REQ-3.3: sends a photo as signed binary chunks. Passing the ticket of an interrupted
+ * attempt back in skips the chunks the server already holds.
+ */
 export async function uploadPhotoResumable(
   file: File,
   token: string,
@@ -71,54 +79,64 @@ export async function uploadPhotoResumable(
     angle?: string;
     vehicleId?: string;
     chunkBytes?: number;
-    onProgress?: (completedChunks: number, totalChunks: number) => void;
+    metadata?: CaptureMetadata;
+    ticket?: UploadTicket;
+    onTicket?: (ticket: UploadTicket) => void;
+    onProgress?: (sentBytes: number, totalBytes: number) => void;
+    /** Runs before every chunk; throwing interrupts the upload */
+    beforeChunk?: () => Promise<void>;
   } = {}
 ): Promise<{ asset: { id: string; url: string; sha256: string } }> {
-  const chunkBytes = options.chunkBytes ?? 256 * 1024;
-  const totalChunks = Math.max(1, Math.ceil(file.size / chunkBytes));
+  let ticket = options.ticket;
+  let received = new Set<number>();
 
-  const initRes = await apiFetch<{ session: ChunkUploadSession }>('/api/uploads/init', {
-    method: 'POST',
-    token,
-    body: {
-      angle: options.angle ?? 'front',
-      vehicleId: options.vehicleId ?? null,
-      fileName: file.name,
-      mimeType: file.type || 'image/jpeg',
-      totalBytes: file.size,
-      totalChunks,
-    },
-  });
-
-  const sessionId = initRes.session.id;
-  const statusRes = await apiFetch<{ session: ChunkUploadSession }>(
-    `/api/uploads/${sessionId}/status`,
-    { token }
-  );
-  const alreadyReceived = new Set(statusRes.session.receivedChunks);
-
-  for (let idx = 0; idx < totalChunks; idx += 1) {
-    if (!alreadyReceived.has(idx)) {
-      const slice = file.slice(idx * chunkBytes, Math.min(file.size, (idx + 1) * chunkBytes));
-      const buffer = await slice.arrayBuffer();
-      const bytes = new Uint8Array(buffer);
-      let binary = '';
-      for (let i = 0; i < bytes.byteLength; i += 1) {
-        binary += String.fromCharCode(bytes[i]);
-      }
-      const dataBase64 = window.btoa(binary);
-
-      await apiFetch(`/api/uploads/${sessionId}/chunk`, {
-        method: 'PATCH',
-        token,
-        body: { chunkIndex: idx, dataBase64 },
-      });
+  if (ticket) {
+    try {
+      const status = await apiFetch<{ confirmedChunks: number[]; expiresAt: string }>(
+        `/api/uploads/${ticket.uploadId}/status`,
+        { token }
+      );
+      if (new Date(status.expiresAt).getTime() <= Date.now()) ticket = undefined;
+      else received = new Set(status.confirmedChunks);
+    } catch {
+      ticket = undefined;
     }
-    options.onProgress?.(idx + 1, totalChunks);
+  }
+
+  if (!ticket) {
+    await options.beforeChunk?.();
+    ticket = await apiFetch<UploadTicket>('/api/uploads/init', {
+      method: 'POST',
+      token,
+      body: {
+        angle: options.angle ?? 'front',
+        vehicleId: options.vehicleId ?? null,
+        fileName: file.name,
+        mimeType: file.type || 'image/jpeg',
+        totalBytes: file.size,
+        chunkSizeBytes: options.chunkBytes,
+        ...options.metadata,
+      },
+    });
+    options.onTicket?.(ticket);
+  }
+
+  const size = ticket.chunkSizeBytes;
+  for (let idx = 0; idx < ticket.chunkUrls.length; idx += 1) {
+    if (!received.has(idx)) {
+      await options.beforeChunk?.();
+      const res = await fetch(ticket.chunkUrls[idx], {
+        method: 'PUT',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/octet-stream' },
+        body: file.slice(idx * size, Math.min(file.size, (idx + 1) * size)),
+      });
+      await parseResponse(res, 'Chunk upload failed');
+    }
+    options.onProgress?.(Math.min(file.size, (idx + 1) * size), file.size);
   }
 
   return apiFetch<{ asset: { id: string; url: string; sha256: string } }>(
-    `/api/uploads/${sessionId}/complete`,
+    `/api/uploads/${ticket.uploadId}/complete`,
     { method: 'POST', token }
   );
 }
