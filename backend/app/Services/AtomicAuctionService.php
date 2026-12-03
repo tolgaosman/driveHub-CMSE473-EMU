@@ -51,7 +51,7 @@ class AtomicAuctionService
             $alias = $bidder->tenant?->name ?? $bidder->full_name;
             $serverTs = $now->format('H:i:s.v');
 
-            $reject = function (string $status, string $reason) use (
+            $reject = function (string $status, string $reason, int $statusCode = 409) use (
                 $auction, $bidder, $alias, $amount, $clientRequestId, $serverTs, $startHr
             ): array {
                 $procMs = max(0.4, round((hrtime(true) - $startHr) / 1_000_000, 2));
@@ -72,7 +72,7 @@ class AtomicAuctionService
 
                 return [
                     'accepted' => false,
-                    'statusCode' => 409,
+                    'statusCode' => $statusCode,
                     'bid' => $bid->toApiArray(),
                     'extended' => false,
                     'reason' => $reason,
@@ -86,6 +86,14 @@ class AtomicAuctionService
             // BR-3: Selling gallery cannot bid on its own vehicle
             if ($bidder->tenant_id === $auction->tenant_id) {
                 return $reject('REJECTED_OWN_TENANT', 'NOT_ALLOWED_OWN_GALLERY');
+            }
+
+            // REQ-7.1: only dealers of an active, verified gallery may bid
+            if ($bidder->role !== 'DEALER') {
+                return $reject('REJECTED_NOT_DEALER', 'ONLY_DEALERS_CAN_BID', 403);
+            }
+            if (! $bidder->tenant?->is_active || ! $bidder->tenant?->verified_dealer) {
+                return $reject('REJECTED_UNVERIFIED', 'DEALER_NOT_VERIFIED', 403);
             }
 
             // REQ-7.3: Concurrent duplicate amount rejection

@@ -10,11 +10,12 @@ use Illuminate\Support\Facades\Route;
 // Public health, OpenAPI & Auth routes
 Route::get('/health', [PlatformController::class, 'health']);
 Route::get('/openapi.json', [PlatformController::class, 'openApi']);
-Route::get('/demo/accounts', [AuthController::class, 'demoAccounts']);
-Route::post('/demo/reset', [PlatformController::class, 'demoReset']);
+Route::get('/demo/accounts', [AuthController::class, 'demoAccounts'])->middleware('demo');
 
-Route::post('/auth/login', [AuthController::class, 'login']);
-Route::post('/auth/demo-switch', [AuthController::class, 'demoSwitch']);
+Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:login');
+Route::post('/auth/demo-switch', [AuthController::class, 'demoSwitch'])->middleware('demo');
+Route::post('/auth/refresh', [AuthController::class, 'refresh'])->middleware('throttle:60,1');
+Route::post('/auth/logout', [AuthController::class, 'logout']);
 
 // Protected JWT Multi-Tenant Routes
 Route::middleware(['jwt'])->group(function () {
@@ -47,11 +48,14 @@ Route::middleware(['jwt'])->group(function () {
     Route::put('/vehicles/{id}/price-override', [VehicleController::class, 'overridePrice'])
         ->middleware('role:GALLERY_MANAGER,PLATFORM_ADMIN');
 
-    Route::get('/auctions', [AuctionController::class, 'index']);
-    Route::get('/auctions/{id}', [AuctionController::class, 'show']);
+    Route::get('/auctions', [AuctionController::class, 'index'])
+        ->middleware('role:DEALER,GALLERY_MANAGER,PLATFORM_ADMIN');
+    Route::get('/auctions/{id}', [AuctionController::class, 'show'])
+        ->middleware('role:DEALER,GALLERY_MANAGER,PLATFORM_ADMIN');
     Route::post('/auctions', [AuctionController::class, 'store'])
         ->middleware('role:GALLERY_MANAGER,PLATFORM_ADMIN');
-    Route::post('/auctions/{id}/bids', [AuctionController::class, 'placeBid']);
+    Route::post('/auctions/{id}/bids', [AuctionController::class, 'placeBid'])
+        ->middleware('throttle:bids');
 
     Route::get('/reports/summary', [PlatformController::class, 'reportsSummary']);
     Route::get('/admin/overview', [PlatformController::class, 'adminOverview']);
@@ -59,9 +63,13 @@ Route::middleware(['jwt'])->group(function () {
         ->middleware('role:PLATFORM_ADMIN');
 
     // Demo Director live controls
-    Route::post('/demo/rival-bid', [PlatformController::class, 'demoRivalBid']);
-    Route::post('/demo/race-condition', [PlatformController::class, 'demoRaceCondition']);
-    Route::post('/demo/fast-forward', [PlatformController::class, 'demoFastForward']);
-    Route::post('/demo/close-now', [PlatformController::class, 'demoCloseNow']);
+    Route::middleware(['demo'])->group(function () {
+        Route::post('/demo/rival-bid', [PlatformController::class, 'demoRivalBid']);
+        Route::post('/demo/race-condition', [PlatformController::class, 'demoRaceCondition']);
+        Route::post('/demo/fast-forward', [PlatformController::class, 'demoFastForward']);
+        Route::post('/demo/close-now', [PlatformController::class, 'demoCloseNow']);
+        Route::post('/demo/reset', [PlatformController::class, 'demoReset'])
+            ->middleware('role:PLATFORM_ADMIN');
+    });
 });
 

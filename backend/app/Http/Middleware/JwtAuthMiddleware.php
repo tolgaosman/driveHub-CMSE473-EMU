@@ -29,6 +29,11 @@ class JwtAuthMiddleware
             return response()->json(['error' => 'User account inactive'], 401);
         }
 
+        // REQ-9.1: members of a suspended gallery lose access immediately
+        if (! $user->tenant?->is_active) {
+            return response()->json(['error' => 'This gallery account is suspended.'], 403);
+        }
+
         $request->attributes->set('auth_user', $user);
 
         return $next($request);

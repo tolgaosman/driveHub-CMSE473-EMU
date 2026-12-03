@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
 use App\Models\User;
 use App\Services\JwtService;
+use App\Services\RefreshTokenService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -14,7 +15,17 @@ use Illuminate\Support\Str;
 
 class AuthController extends Controller
 {
-    public function __construct(private JwtService $jwt) {}
+    public function __construct(private JwtService $jwt, private RefreshTokenService $refreshTokens) {}
+
+    private function sessionPayload(User $user, ?string $refreshToken = null): array
+    {
+        return [
+            'token' => $this->jwt->sign($user),
+            'refreshToken' => $refreshToken ?? $this->refreshTokens->issue($user),
+            'expiresIn' => (int) config('drivehub.access_ttl', 900),
+            'user' => $user->toApiArray(),
+        ];
+    }
 
     public function demoAccounts(): JsonResponse
     {
@@ -60,7 +71,9 @@ class AuthController extends Controller
         Cache::forget($emailKey);
         Cache::forget($lockKey);
 
-        $token = $this->jwt->sign($user);
+        if (! $user->tenant?->is_active) {
+            return response()->json(['error' => 'This gallery account is suspended.'], 403);
+        }
 
         AuditLog::create([
             'id' => 'aud-'.Str::lower(Str::random(8)),
@@ -73,10 +86,29 @@ class AuthController extends Controller
             'details' => "Authenticated into {$user->tenant?->name} via Laravel JWT.",
         ]);
 
-        return response()->json([
-            'token' => $token,
-            'user' => $user->toApiArray(),
-        ]);
+        return response()->json($this->sessionPayload($user));
+    }
+
+    public function refresh(Request $request): JsonResponse
+    {
+        $data = $request->validate(['refreshToken' => ['required', 'string']]);
+        $rotated = $this->refreshTokens->rotate($data['refreshToken']);
+        if (! $rotated) {
+            return response()->json(['error' => 'Session expired. Please sign in again.'], 401);
+        }
+
+        return response()->json($this->sessionPayload($rotated[0], $rotated[1]));
+    }
+
+    /** REQ-1.7: revoke the refresh token so the session cannot be renewed */
+    public function logout(Request $request): JsonResponse
+    {
+        $data = $request->validate(['refreshToken' => ['required', 'string']]);
+        if ($user = $this->refreshTokens->revoke($data['refreshToken'])) {
+            AuditLog::record($user, 'USER_LOGOUT', $user->email, 'Signed out; refresh token revoked.');
+        }
+
+        return response()->json(['ok' => true]);
     }
 
     public function demoSwitch(Request $request): JsonResponse
@@ -94,10 +126,11 @@ class AuthController extends Controller
             return response()->json(['error' => 'Demo user not found'], 404);
         }
 
-        return response()->json([
-            'token' => $this->jwt->sign($user),
-            'user' => $user->toApiArray(),
-        ]);
+        if (! $user->tenant?->is_active) {
+            return response()->json(['error' => 'This gallery account is suspended.'], 403);
+        }
+
+        return response()->json($this->sessionPayload($user));
     }
 
     /** REQ-1.6: 6-digit TOTP 2FA verification for Managers and Platform Admins */

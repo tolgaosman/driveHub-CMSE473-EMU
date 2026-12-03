@@ -9,6 +9,8 @@ use App\Models\Tenant;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Services\AtomicAuctionService;
+use App\Services\JwtService;
+use App\Services\RefreshTokenService;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -221,12 +223,23 @@ class PlatformController extends Controller
         return response()->json(['status' => $status]);
     }
 
-    public function demoReset(): JsonResponse
+    public function demoReset(Request $request, JwtService $jwt, RefreshTokenService $refreshTokens): JsonResponse
     {
+        /** @var User $actor */
+        $actor = $request->attributes->get('auth_user');
+
         Artisan::call('migrate:fresh', ['--force' => true]);
         (new DatabaseSeeder())->run();
 
-        return response()->json(['ok' => true]);
+        // The reset wiped every session, so hand the administrator a fresh one
+        $admin = User::with('tenant')->find($actor->id) ?? User::with('tenant')->findOrFail('user-admin');
+        AuditLog::record($admin, 'DEMO_DATA_RESET', 'database', 'Database rebuilt from seed data.', 'WARNING');
+
+        return response()->json([
+            'ok' => true,
+            'token' => $jwt->sign($admin),
+            'refreshToken' => $refreshTokens->issue($admin),
+        ]);
     }
 }
 

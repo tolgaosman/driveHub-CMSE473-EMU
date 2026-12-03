@@ -1,6 +1,8 @@
 <?php
 
+use App\Http\Middleware\DemoModeMiddleware;
 use App\Http\Middleware\JwtAuthMiddleware;
+use App\Http\Middleware\SecurityHeadersMiddleware;
 use App\Http\Middleware\RoleMiddleware;
 use App\Http\Middleware\ServerTimingMiddleware;
 use Illuminate\Foundation\Application;
@@ -16,8 +18,10 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->append(ServerTimingMiddleware::class);
+        $middleware->append(SecurityHeadersMiddleware::class);
         $middleware->alias([
             'jwt' => JwtAuthMiddleware::class,
+            'demo' => DemoModeMiddleware::class,
             'role' => RoleMiddleware::class,
         ]);
     })

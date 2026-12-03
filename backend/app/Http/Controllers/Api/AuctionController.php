@@ -28,11 +28,24 @@ class AuctionController extends Controller
         }
     }
 
+    /** REQ-7.1: auction rooms are limited to verified dealers; managers and admins observe */
+    private function roomBlocked(User $user): ?JsonResponse
+    {
+        if ($user->role === 'DEALER' && ! $user->tenant?->verified_dealer) {
+            return response()->json(['error' => 'Your gallery is not a verified dealer yet (REQ-7.1).'], 403);
+        }
+
+        return null;
+    }
+
     public function index(Request $request): JsonResponse
     {
-        $this->settleExpiredAuctions();
         /** @var User $user */
         $user = $request->attributes->get('auth_user');
+        if ($blocked = $this->roomBlocked($user)) {
+            return $blocked;
+        }
+        $this->settleExpiredAuctions();
 
         $auctions = Auction::with(['tenant', 'vehicle.inspection.damages', 'vehicle.valuation', 'bids', 'sale'])
             ->orderByDesc('created_at')
@@ -48,9 +61,12 @@ class AuctionController extends Controller
 
     public function show(Request $request, string $id): JsonResponse
     {
-        $this->settleExpiredAuctions();
         /** @var User $user */
         $user = $request->attributes->get('auth_user');
+        if ($blocked = $this->roomBlocked($user)) {
+            return $blocked;
+        }
+        $this->settleExpiredAuctions();
         $auction = Auction::with(['tenant', 'vehicle.inspection.damages', 'vehicle.valuation', 'bids', 'sale'])->find($id);
 
         if (! $auction) {

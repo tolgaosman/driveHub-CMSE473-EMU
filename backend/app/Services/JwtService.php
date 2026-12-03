@@ -26,13 +26,15 @@ class JwtService
         return base64_decode(strtr($data, '-_', '+/')) ?: '';
     }
 
-    public function sign(User $user, int $ttlSeconds = 28800): string
+    public function sign(User $user, ?int $ttlSeconds = null): string
     {
+        $ttlSeconds ??= (int) config('drivehub.access_ttl', 900);
         $header = $this->base64UrlEncode(json_encode(['alg' => 'HS256', 'typ' => 'JWT']));
         $payload = $this->base64UrlEncode(json_encode([
             'sub' => $user->id,
             'tenant_id' => $user->tenant_id,
             'role' => $user->role,
+            'jti' => bin2hex(random_bytes(8)),
             'iat' => time(),
             'exp' => time() + $ttlSeconds,
         ]));
