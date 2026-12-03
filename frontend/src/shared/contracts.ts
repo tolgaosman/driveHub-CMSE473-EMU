@@ -17,7 +17,8 @@ export type AuctionStatus =
   | 'EXTENDED'
   | 'SOLD'
   | 'NOT_SOLD'
-  | 'CANCELLED';
+  | 'CANCELLED'
+  | 'PAUSED';
 
 export type BidStatus =
   | 'ACCEPTED'

@@ -1,12 +1,11 @@
 'use client';
 
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   AlertCircle,
   AlertTriangle,
   BarChart3,
-  Bell,
   Car,
   CheckCircle2,
   Info,
@@ -22,7 +21,7 @@ import { Role } from '@shared/contracts';
 import { RouteId, useApp } from '@/context/AppContext';
 import { t } from '@/lib/i18n';
 import { LanguageMenu } from '@/components/ui/LanguageMenu';
-import { useDismiss } from '@/components/ui/useDismiss';
+import { NotificationBell } from '@/components/layout/NotificationBell';
 
 interface NavItem {
   id: RouteId;
@@ -48,12 +47,6 @@ const ROLE_LABEL: Record<Role, { en: string; tr: string }> = {
   PLATFORM_ADMIN: { en: 'Platform admin', tr: 'Platform yöneticisi' },
 };
 
-const NOTIFICATIONS = [
-  { title: 'AI report ready · Nissan Qashqai', detail: '2.6 s · 1 scratch (87%) · £11,200', time: '2m' },
-  { title: 'Reserve met · BMW 320d 2016', detail: '£12,900 with 14 bidders in room', time: '9m' },
-  { title: 'Hand-over certificate ready', detail: 'Mazda CX-5 2018 settled at £15,200', time: '1h' },
-];
-
 export const Wordmark: React.FC<{ sub?: string }> = ({ sub }) => (
   <div className="flex items-baseline gap-2">
     <span className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--ink-primary)]">
@@ -77,10 +70,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   } = useApp();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [notifOpen, setNotifOpen] = useState(false);
-  const notifRef = useRef<HTMLDivElement>(null);
-  const closeNotif = useCallback(() => setNotifOpen(false), []);
-  useDismiss(notifRef, notifOpen, closeNotif);
 
   const visibleNav = user
     ? NAV_ITEMS.filter((item) => item.roles.includes(user.role))
@@ -255,47 +244,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
             <LanguageMenu />
 
-            {/* Notifications */}
-            <div ref={notifRef} className="relative">
-              <button
-                type="button"
-                onClick={() => setNotifOpen((o) => !o)}
-                aria-expanded={notifOpen}
-                className="relative flex h-8 w-8 items-center justify-center rounded-[var(--r-md)] border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--bg-hover)]"
-                aria-label={t(lang, 'notifications')}
-              >
-                <Bell className="h-4 w-4" />
-                <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[var(--brand)]" />
-              </button>
-              <AnimatePresence>
-                {notifOpen && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -4 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -4 }}
-                    transition={{ duration: 0.14, ease: [0.23, 1, 0.32, 1] }}
-                    className="absolute right-0 mt-1 w-80 rounded-[var(--r-lg)] border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-pop)]"
-                  >
-                    <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-2.5">
-                      <span className="text-[13px] font-semibold">{t(lang, 'notifications')}</span>
-                      <span className="font-mono-num text-[11px] text-[var(--ink-muted)]">{NOTIFICATIONS.length}</span>
-                    </div>
-                    <ul className="divide-y divide-[var(--border-subtle)]">
-                      {NOTIFICATIONS.map((n) => (
-                        <li key={n.title} className="flex gap-3 px-4 py-3 text-xs">
-                          <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--brand)]" />
-                          <div className="min-w-0 flex-1">
-                            <div className="font-medium text-[var(--ink-primary)]">{n.title}</div>
-                            <div className="mt-0.5 text-[var(--ink-secondary)]">{n.detail}</div>
-                          </div>
-                          <span className="font-mono-num text-[11px] text-[var(--ink-muted)]">{n.time}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
+            <NotificationBell />
           </div>
         </header>
 

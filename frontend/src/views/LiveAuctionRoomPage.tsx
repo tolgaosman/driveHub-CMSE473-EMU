@@ -16,6 +16,7 @@ import { Auction, Vehicle } from '@shared/contracts';
 import { useApp } from '@/context/AppContext';
 import { apiFetch } from '@/lib/api';
 import { DEMO_MODE } from '@/lib/demo';
+import { useAuctionSocket } from '@/lib/realtime';
 import { formatMoney, t } from '@/lib/i18n';
 import { VehicleStage } from '@/components/vehicles/VehicleStage';
 import { HandoverModal } from '@/components/auctions/HandoverModal';
@@ -121,45 +122,13 @@ export const LiveAuctionRoomPage: React.FC = () => {
     syncAuctions(false);
   }, [syncAuctions, dataVersion]);
 
-  // Dual-transport live sync: Reverb/Pusher WebSocket (when NEXT_PUBLIC_WS_URL is set) + 900 ms HTTP fallback
+  // REQ-7.4: pushed updates over Reverb, with HTTP polling as the fallback (slower while the socket is up)
+  const socketLive = useAuctionSocket(() => syncAuctions(true), Boolean(token));
   useEffect(() => {
     if (!token) return;
-    let ws: WebSocket | null = null;
-    const wsUrl = process.env.NEXT_PUBLIC_WS_URL;
-    if (typeof window !== 'undefined' && wsUrl) {
-      try {
-        ws = new WebSocket(wsUrl);
-        ws.onopen = () => {
-          ws?.send(
-            JSON.stringify({
-              event: 'pusher:subscribe',
-              data: { channel: 'auctions' },
-            })
-          );
-        };
-        ws.onmessage = (evt) => {
-          try {
-            const payload = JSON.parse(evt.data);
-            if (payload?.event === 'auction.updated') {
-              syncAuctions(true);
-            }
-          } catch {
-            // ignore non-JSON frames
-          }
-        };
-      } catch {
-        ws = null;
-      }
-    }
-
-    const id = window.setInterval(() => {
-      syncAuctions(true);
-    }, 900);
-    return () => {
-      window.clearInterval(id);
-      ws?.close();
-    };
-  }, [token, syncAuctions]);
+    const id = window.setInterval(() => syncAuctions(true), socketLive ? 5000 : 900);
+    return () => window.clearInterval(id);
+  }, [token, syncAuctions, socketLive]);
 
   // Countdown tick
   useEffect(() => {
@@ -183,6 +152,17 @@ export const LiveAuctionRoomPage: React.FC = () => {
   const isOwnGallery = user && auction ? user.tenantId === auction.tenantId : false;
   const isHighestBidder = user && auction ? auction.highestBidderTenantId === user.tenantId : false;
   const isLive = auction?.status === 'LIVE' || auction?.status === 'EXTENDED';
+  const isPaused = auction?.status === 'PAUSED';
+
+  const resumeAuction = async () => {
+    if (!auction || !token) return;
+    try {
+      await apiFetch(`/api/auctions/${auction.id}/resume`, { method: 'POST', token });
+      await syncAuctions(true);
+    } catch (err) {
+      pushToast('Resume failed', (err as Error).message, 'danger');
+    }
+  };
 
   const submitBidConfirmed = async (amountToSubmit: number) => {
     if (!auction || !token) return;
@@ -461,7 +441,26 @@ export const LiveAuctionRoomPage: React.FC = () => {
             </AnimatePresence>
 
             <div className="border-t border-[var(--border-subtle)] px-4 py-3">
-              {isLive ? (
+              {isPaused ? (
+                <div>
+                  <Callout tone="danger" icon={<ShieldAlert className="h-4 w-4" />}>
+                    {tr
+                      ? 'İhale bir sistem hatası nedeniyle duraklatıldı. Devam ettirildiğinde kayıp süre geri eklenir.'
+                      : 'Paused after a system fault. The lost time is added back when it resumes.'}
+                  </Callout>
+                  {user?.role === 'PLATFORM_ADMIN' && (
+                    <Button variant="primary" className="mt-3 w-full" onClick={resumeAuction}>
+                      {tr ? 'İhaleyi devam ettir' : 'Resume auction'}
+                    </Button>
+                  )}
+                </div>
+              ) : auction.status === 'SCHEDULED' || auction.status === 'CANCELLED' ? (
+                <p className="text-[13px] text-[var(--ink-secondary)]">
+                  {auction.status === 'CANCELLED'
+                    ? tr ? 'Bu ihale iptal edildi.' : 'This auction was cancelled.'
+                    : `${tr ? 'Başlangıç' : 'Opens'}: ${new Date(auction.startsAt).toLocaleString(tr ? 'tr-TR' : 'en-GB')}`}
+                </p>
+              ) : isLive ? (
                 isOwnGallery ? (
                   <Callout tone="warning" icon={<ShieldAlert className="h-4 w-4" />}>
                     {tr ? (
@@ -558,6 +557,7 @@ export const LiveAuctionRoomPage: React.FC = () => {
               <span className="text-[var(--ink-secondary)]">
                 {connected ? t(lang, 'connected') : tr ? 'Yeniden bağlanıyor…' : 'Reconnecting…'}
               </span>
+              <Badge tone={socketLive ? 'success' : 'neutral'}>{socketLive ? 'WebSocket' : tr ? 'Yoklama' : 'Polling'}</Badge>
               <span className="ml-auto font-mono-num text-[var(--ink-muted)]">
                 RTT {rttMs} ms · {auction.connectedBidders} {t(lang, 'biddersInRoom')}
               </span>

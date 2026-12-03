@@ -5,6 +5,7 @@ import { AlertTriangle, CalendarPlus, CheckCircle2, Radio } from 'lucide-react';
 import { Vehicle } from '@shared/contracts';
 import { useApp } from '@/context/AppContext';
 import { apiFetch } from '@/lib/api';
+import { ScheduledAuctions } from '@/components/auctions/ScheduledAuctions';
 import { formatMoney, t } from '@/lib/i18n';
 import { VehicleStage } from '@/components/vehicles/VehicleStage';
 import { Select } from '@/components/ui/Select';
@@ -332,6 +333,8 @@ export const ScheduleAuctionPage: React.FC = () => {
           </Panel>
         </div>
       )}
+
+      <ScheduledAuctions />
     </div>
   );
 };
