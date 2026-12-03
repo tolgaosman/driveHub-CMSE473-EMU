@@ -5,13 +5,17 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\MediaAsset;
 use App\Models\UploadSession;
+use App\Models\Vehicle;
 use App\Models\User;
 use App\Services\AiVisionClient;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class UploadController extends Controller
 {
@@ -32,14 +36,31 @@ class UploadController extends Controller
             'totalBytes' => ['required', 'integer', 'min:1', 'max:52428800'],
             'chunkSizeBytes' => ['nullable', 'integer', 'min:256', 'max:10485760'],
             'totalChunks' => ['nullable', 'integer', 'min:1', 'max:200'],
+            'capturedAt' => ['nullable', 'date'],
+            'latitude' => ['nullable', 'numeric', 'between:-90,90', 'required_with:longitude'],
+            'longitude' => ['nullable', 'numeric', 'between:-180,180', 'required_with:latitude'],
+            'accuracy' => ['nullable', 'numeric', 'min:0'],
         ]);
+
+        if (! empty($data['vehicleId'])
+            && ! Vehicle::where('id', $data['vehicleId'])->where('tenant_id', $user->tenant_id)->exists()) {
+            return response()->json(['error' => 'Vehicle not found in tenant'], 404);
+        }
+
+        // REQ-3.5: when and where the photo was taken
+        $metadata = array_filter([
+            'capturedAt' => isset($data['capturedAt']) ? Carbon::parse($data['capturedAt'])->toISOString() : null,
+            'latitude' => isset($data['latitude']) ? (float) $data['latitude'] : null,
+            'longitude' => isset($data['longitude']) ? (float) $data['longitude'] : null,
+            'accuracyM' => isset($data['accuracy']) ? (float) $data['accuracy'] : null,
+        ], fn ($value) => $value !== null);
 
         $resolvedName = $data['filename'] ?? $data['fileName'] ?? 'inspection-photo.jpg';
         if (! empty($data['totalChunks'])) {
             $totalChunks = (int) $data['totalChunks'];
             $chunkSize = max(256, (int) ceil($data['totalBytes'] / $totalChunks));
         } else {
-            $chunkSize = (int) ($data['chunkSizeBytes'] ?? 5242880);
+            $chunkSize = (int) ($data['chunkSizeBytes'] ?? config('drivehub.upload_chunk_bytes'));
             $totalChunks = max(1, (int) ceil($data['totalBytes'] / $chunkSize));
         }
         $id = 'upl-'.Str::lower(Str::random(10));
@@ -62,13 +83,23 @@ class UploadController extends Controller
             'signature' => $sig,
             'status' => 'UPLOADING',
             'expires_at' => $expiresAt,
+            'metadata' => $metadata ?: null,
         ]);
+
+        // NFR-SEC6: one signed PUT address per chunk, valid as long as the session
+        $chunkUrls = array_map(
+            fn (int $index) => URL::temporarySignedRoute(
+                'uploads.chunk', $expiresAt, ['id' => $id, 'index' => $index], absolute: false
+            ),
+            range(0, $totalChunks - 1)
+        );
 
         return response()->json([
             'uploadId' => $session->id,
             'chunkSizeBytes' => $session->chunk_size_bytes,
             'totalChunks' => $session->total_chunks,
             'signature' => $session->signature,
+            'chunkUrls' => $chunkUrls,
             'expiresAt' => $session->expires_at->toISOString(),
             'session' => [
                 'id' => $session->id,
@@ -109,16 +140,45 @@ class UploadController extends Controller
             return response()->json(['error' => 'Invalid base64 chunk payload'], 400);
         }
 
+        return $this->storeChunk($session, $idx, $raw);
+    }
+
+    /** REQ-3.2: raw binary chunk sent to its signed address; the signature is the credential */
+    public function putChunk(Request $request, string $id, int $index): JsonResponse
+    {
+        $session = UploadSession::find($id);
+        if (! $session || $session->status === 'COMPLETED') {
+            return response()->json(['error' => 'Upload session not found'], 404);
+        }
+        if ($index < 0 || $index >= $session->total_chunks) {
+            return response()->json(['error' => 'Invalid chunkIndex'], 400);
+        }
+
+        $raw = (string) $request->getContent();
+        if ($raw === '' || strlen($raw) > $session->chunk_size_bytes) {
+            return response()->json(['error' => 'Chunk is empty or larger than the agreed chunk size.'], 413);
+        }
+
+        return $this->storeChunk($session, $index, $raw);
+    }
+
+    private function storeChunk(UploadSession $session, int $idx, string $raw): JsonResponse
+    {
         Storage::disk('local')->put("uploads/{$session->id}/chunk_{$idx}.part", $raw);
 
-        $confirmed = $session->confirmed_chunks ?? [];
-        if (! in_array($idx, $confirmed, true)) {
-            $confirmed[] = $idx;
-            sort($confirmed);
-            $session->confirmed_chunks = $confirmed;
-            $session->bytes_received += strlen($raw);
-            $session->save();
-        }
+        // Chunks may arrive in parallel, so the confirmed list is updated under a row lock
+        DB::transaction(function () use ($session, $idx, $raw) {
+            $fresh = UploadSession::lockForUpdate()->find($session->id);
+            $confirmed = $fresh->confirmed_chunks ?? [];
+            if (! in_array($idx, $confirmed, true)) {
+                $confirmed[] = $idx;
+                sort($confirmed);
+                $fresh->confirmed_chunks = $confirmed;
+                $fresh->bytes_received += strlen($raw);
+                $fresh->save();
+            }
+        });
+        $session->refresh();
 
         return response()->json([
             'uploadId' => $session->id,
@@ -200,16 +260,10 @@ class UploadController extends Controller
             'size_bytes' => strlen($assembled),
             'upload_complete' => true,
             'sha256' => hash('sha256', $assembled),
+            'metadata' => $session->metadata,
         ]);
 
-        $assetPayload = [
-            'id' => $asset->id,
-            'storageKey' => $asset->storage_key,
-            'url' => "/storage/{$asset->storage_key}",
-            'angle' => $asset->angle,
-            'sizeBytes' => (int) $asset->size_bytes,
-            'sha256' => $asset->sha256,
-        ];
+        $assetPayload = $asset->toApiArray();
 
         return response()->json([
             'mediaAsset' => $assetPayload,
@@ -223,9 +277,17 @@ class UploadController extends Controller
         $request->validate([
             'file' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp', 'max:15360'],
             'photo' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp', 'max:15360'],
-            'angle' => ['nullable', 'string'],
+            'angle' => ['nullable', 'string', 'max:20'],
+            'vehicleId' => ['nullable', 'string'],
             'plateBlur' => ['nullable'],
         ]);
+
+        /** @var User $user */
+        $user = $request->attributes->get('auth_user');
+        $vehicleId = $request->input('vehicleId');
+        if ($vehicleId && ! Vehicle::where('id', $vehicleId)->where('tenant_id', $user->tenant_id)->exists()) {
+            return response()->json(['error' => 'Vehicle not found in tenant'], 404);
+        }
 
         $file = $request->file('file') ?? $request->file('photo');
         if (! $file) {
@@ -236,6 +298,77 @@ class UploadController extends Controller
 
         $result = $this->aiClient->inspectPhoto($file, $angle, $plateBlur);
 
+        if ($vehicleId) {
+            $result['annotatedAsset'] = $this->archiveAnnotated($user, $vehicleId, $angle, $result);
+        }
+
         return response()->json($result);
+    }
+
+    /** REQ-4.4: keep the marked-up copy next to the original; a retake replaces the open one */
+    private function archiveAnnotated(User $user, string $vehicleId, string $angle, array $result): ?array
+    {
+        $encoded = (string) ($result['annotatedImageBase64'] ?? '');
+        $binary = base64_decode(Str::after($encoded, 'base64,'), true);
+        if ($encoded === '' || ! $binary) {
+            return null;
+        }
+
+        $id = 'med-'.Str::lower(Str::random(8));
+        $key = "annotated/{$user->tenant_id}/{$id}.jpg";
+        Storage::disk('local')->put($key, $binary);
+
+        $previous = MediaAsset::where('tenant_id', $user->tenant_id)
+            ->where('vehicle_id', $vehicleId)
+            ->where('angle', $angle)
+            ->where('kind', 'ANNOTATED')
+            ->whereNull('inspection_id')
+            ->get();
+        foreach ($previous as $old) {
+            Storage::disk('local')->delete($old->storage_key);
+            $old->delete();
+        }
+
+        return MediaAsset::create([
+            'id' => $id,
+            'tenant_id' => $user->tenant_id,
+            'vehicle_id' => $vehicleId,
+            'storage_key' => $key,
+            'angle' => $angle,
+            'size_bytes' => strlen($binary),
+            'upload_complete' => true,
+            'sha256' => hash('sha256', $binary),
+            'kind' => 'ANNOTATED',
+            'metadata' => ['modelVersion' => $result['modelVersion'] ?? null],
+        ])->toApiArray();
+    }
+
+    public function vehicleMedia(Request $request, string $id): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->attributes->get('auth_user');
+        $vehicle = Vehicle::find($id);
+        if (! $vehicle || ($user->role !== 'PLATFORM_ADMIN' && $vehicle->tenant_id !== $user->tenant_id)) {
+            return response()->json(['error' => 'Vehicle not found'], 404);
+        }
+
+        return response()->json([
+            'media' => MediaAsset::where('vehicle_id', $vehicle->id)->orderBy('angle')->orderBy('created_at')->get()
+                ->map(fn (MediaAsset $m) => $m->toApiArray())->values(),
+        ]);
+    }
+
+    /** Photos live on the private disk and are served only to their own gallery */
+    public function media(Request $request, string $id): JsonResponse|StreamedResponse
+    {
+        /** @var User $user */
+        $user = $request->attributes->get('auth_user');
+        $asset = MediaAsset::find($id);
+        if (! $asset || ($user->role !== 'PLATFORM_ADMIN' && $asset->tenant_id !== $user->tenant_id)
+            || ! Storage::disk('local')->exists($asset->storage_key)) {
+            return response()->json(['error' => 'Media not found'], 404);
+        }
+
+        return Storage::disk('local')->response($asset->storage_key);
     }
 }

@@ -12,11 +12,12 @@ class UploadSession extends Model
     protected $fillable = [
         'id', 'tenant_id', 'user_id', 'vehicle_id', 'angle', 'filename', 'mime_type',
         'total_bytes', 'chunk_size_bytes', 'total_chunks', 'confirmed_chunks',
-        'bytes_received', 'signature', 'status', 'expires_at',
+        'bytes_received', 'signature', 'status', 'expires_at', 'metadata',
     ];
 
     protected $casts = [
         'confirmed_chunks' => 'array',
+        'metadata' => 'array',
         'expires_at' => 'datetime',
     ];
 }

@@ -20,7 +20,26 @@ class VinDecoderService
         'WAUZZZ8V4KA098765' => ['make' => 'Audi', 'model' => 'A3 Sportback 35 TFSI', 'year' => 2020, 'bodyType' => 'Hatchback', 'engine' => '1.5L TFSI', 'fuel' => 'Petrol', 'transmission' => 'Automatic'],
     ];
 
-    /** REQ-2.1: ISO 3779 validation (17 alphanumeric chars, no I, O, or Q) */
+    /** ISO 3779 check digit (position 9), computed from the other sixteen characters */
+    public function checkDigit(string $vin): string
+    {
+        $values = [
+            'A' => 1, 'B' => 2, 'C' => 3, 'D' => 4, 'E' => 5, 'F' => 6, 'G' => 7, 'H' => 8,
+            'J' => 1, 'K' => 2, 'L' => 3, 'M' => 4, 'N' => 5, 'P' => 7, 'R' => 9,
+            'S' => 2, 'T' => 3, 'U' => 4, 'V' => 5, 'W' => 6, 'X' => 7, 'Y' => 8, 'Z' => 9,
+        ];
+        $weights = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2];
+
+        $sum = 0;
+        foreach (str_split(strtoupper($vin)) as $i => $char) {
+            $sum += (is_numeric($char) ? (int) $char : ($values[$char] ?? 0)) * $weights[$i];
+        }
+        $remainder = $sum % 11;
+
+        return $remainder === 10 ? 'X' : (string) $remainder;
+    }
+
+    /** REQ-2.1: ISO 3779 validation (17 alphanumeric chars, no I, O, or Q, check digit) */
     public function validate(string $rawVin): array
     {
         $normalized = strtoupper(trim($rawVin));
@@ -34,7 +53,13 @@ class VinDecoderService
             return ['valid' => false, 'normalized' => $normalized, 'error' => 'VIN must contain only alphanumeric characters.'];
         }
 
-        return ['valid' => true, 'normalized' => $normalized];
+        // The check digit is mandatory only for North American VINs (first character 1-5)
+        $checkDigitValid = $normalized[8] === $this->checkDigit($normalized);
+        if (! $checkDigitValid && preg_match('/^[1-5]/', $normalized)) {
+            return ['valid' => false, 'normalized' => $normalized, 'error' => 'VIN check digit (position 9) does not match (ISO 3779).'];
+        }
+
+        return ['valid' => true, 'normalized' => $normalized, 'checkDigitValid' => $checkDigitValid];
     }
 
     /** REQ-2.2 & INT-3: Check vin_caches table -> live NHTSA vPIC -> deterministic WMI fallback */
@@ -48,8 +73,11 @@ class VinDecoderService
 
         // 1. Check persistent vin_caches table
         $hasCacheTable = Schema::hasTable('vin_caches');
-        if ($hasCacheTable && ($cached = VinCache::find($vin))) {
+        $cached = $hasCacheTable ? VinCache::find($vin) : null;
+        if ($cached && $cached->source !== 'WMI_FALLBACK') {
             return [
+                'source' => $cached->source,
+                'checkDigitValid' => $check['checkDigitValid'],
                 'vin' => $cached->vin,
                 'make' => $cached->make,
                 'model' => $cached->model,
@@ -78,11 +106,13 @@ class VinDecoderService
                 ]);
             }
 
-            return array_merge(['vin' => $vin, 'fromCache' => true], $item);
+            return array_merge([
+                'vin' => $vin, 'fromCache' => true, 'source' => 'LOCAL_REGISTRY', 'checkDigitValid' => $check['checkDigitValid'],
+            ], $item);
         }
 
         // 3. Live NHTSA vPIC API lookup (skipped in unit tests unless enabled)
-        if (! app()->runningUnitTests()) {
+        if (config('drivehub.vin_live_lookup')) {
             try {
                 $resp = Http::timeout(2.5)->get("https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/{$vin}?format=json");
                 $row = $resp->json('Results.0');
@@ -91,12 +121,14 @@ class VinDecoderService
                         'vin' => $vin,
                         'make' => ucwords(strtolower((string) $row['Make'])),
                         'model' => (string) $row['Model'],
-                        'year' => (int) ($row['ModelYear'] ?: 2019),
+                        'year' => (int) (($row['ModelYear'] ?? '') ?: 2019),
                         'bodyType' => str_contains(strtolower((string) ($row['BodyClass'] ?? '')), 'suv') ? 'SUV' : 'Saloon',
-                        'engine' => trim(((string) ($row['DisplacementL'] ?: '2.0')).'L '.((string) ($row['FuelTypePrimary'] ?: 'Petrol'))),
+                        'engine' => trim(((string) (($row['DisplacementL'] ?? '') ?: '2.0')).'L '.((string) (($row['FuelTypePrimary'] ?? '') ?: 'Petrol'))),
                         'fuel' => str_contains(strtolower((string) ($row['FuelTypePrimary'] ?? '')), 'diesel') ? 'Diesel' : 'Petrol',
                         'transmission' => 'Automatic',
                         'fromCache' => false,
+                        'source' => 'NHTSA_VPIC',
+                        'checkDigitValid' => $check['checkDigitValid'],
                     ];
                     if ($hasCacheTable) {
                         VinCache::updateOrCreate(['vin' => $vin], [
@@ -118,34 +150,25 @@ class VinDecoderService
             }
         }
 
-        // 4. Deterministic WMI fallback
-        $wmi = substr($vin, 0, 3);
-        $wmiMap = [
-            'WVW' => ['make' => 'Volkswagen', 'model' => 'Polo 1.0 TSI', 'year' => 2020, 'bodyType' => 'Hatchback', 'engine' => '1.0L TSI', 'fuel' => 'Petrol', 'transmission' => 'Automatic'],
-            'WBA' => ['make' => 'BMW', 'model' => '118i M Sport', 'year' => 2021, 'bodyType' => 'Hatchback', 'engine' => '1.5L TwinPower', 'fuel' => 'Petrol', 'transmission' => 'Automatic'],
-            'JTD' => ['make' => 'Toyota', 'model' => 'Corolla Hybrid', 'year' => 2020, 'bodyType' => 'Saloon', 'engine' => '1.8L Hybrid', 'fuel' => 'Hybrid', 'transmission' => 'Automatic'],
-            'WDD' => ['make' => 'Mercedes-Benz', 'model' => 'A180d Style', 'year' => 2019, 'bodyType' => 'Hatchback', 'engine' => '1.5L Diesel', 'fuel' => 'Diesel', 'transmission' => 'Automatic'],
-            'WAU' => ['make' => 'Audi', 'model' => 'A4 35 TDI', 'year' => 2020, 'bodyType' => 'Saloon', 'engine' => '2.0L TDI', 'fuel' => 'Diesel', 'transmission' => 'Automatic'],
+        // 4. Nothing authoritative: suggest only the make and leave the rest for manual entry (REQ-2.5).
+        // Not cached, so a later lookup can still succeed.
+        $makes = [
+            'WVW' => 'Volkswagen', 'WBA' => 'BMW', 'JTD' => 'Toyota', 'SJN' => 'Nissan',
+            'WDD' => 'Mercedes-Benz', 'WAU' => 'Audi',
         ];
 
-        $fallback = $wmiMap[$wmi] ?? [
-            'make' => 'Honda', 'model' => 'Civic 1.5 VTEC', 'year' => 2019,
-            'bodyType' => 'Saloon', 'engine' => '1.5L Turbo', 'fuel' => 'Petrol', 'transmission' => 'Automatic',
+        return [
+            'vin' => $vin,
+            'make' => $makes[substr($vin, 0, 3)] ?? '',
+            'model' => '',
+            'year' => null,
+            'bodyType' => 'Hatchback',
+            'engine' => '',
+            'fuel' => 'Petrol',
+            'transmission' => 'Automatic',
+            'fromCache' => false,
+            'source' => 'WMI_FALLBACK',
+            'checkDigitValid' => $check['checkDigitValid'],
         ];
-
-        if ($hasCacheTable) {
-            VinCache::updateOrCreate(['vin' => $vin], [
-                'make' => $fallback['make'],
-                'model' => $fallback['model'],
-                'year' => $fallback['year'],
-                'body_type' => $fallback['bodyType'],
-                'engine' => $fallback['engine'],
-                'fuel' => $fallback['fuel'],
-                'transmission' => $fallback['transmission'],
-                'source' => 'WMI_FALLBACK',
-            ]);
-        }
-
-        return array_merge(['vin' => $vin, 'fromCache' => false], $fallback);
     }
 }

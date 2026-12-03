@@ -14,7 +14,7 @@ class Vehicle extends Model
     protected $fillable = [
         'id', 'tenant_id', 'vin', 'make', 'model', 'year', 'body_type',
         'engine', 'fuel', 'transmission', 'color', 'mileage_km',
-        'status', 'notes', 'image_accent',
+        'status', 'notes', 'image_accent', 'decode_status',
     ];
 
     public function tenant(): BelongsTo
@@ -24,12 +24,13 @@ class Vehicle extends Model
 
     public function inspection(): HasOne
     {
-        return $this->hasOne(Inspection::class)->latestOfMany();
+        // Ids are random, so "latest" has to be decided by creation time
+        return $this->hasOne(Inspection::class)->latestOfMany('created_at');
     }
 
     public function valuation(): HasOne
     {
-        return $this->hasOne(Valuation::class)->latestOfMany();
+        return $this->hasOne(Valuation::class)->latestOfMany('created_at');
     }
 
     public function toApiArray(): array
@@ -51,6 +52,7 @@ class Vehicle extends Model
             'color' => $this->color,
             'mileageKm' => (int) $this->mileage_km,
             'status' => $this->status,
+            'decodeStatus' => $this->decode_status ?? 'DECODED',
             'notes' => $this->notes ?? '',
             'imageAccent' => $this->image_accent,
             'inspection' => $this->inspection?->toApiArray(),

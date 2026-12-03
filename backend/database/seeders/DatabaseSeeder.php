@@ -66,7 +66,7 @@ class DatabaseSeeder extends Seeder
         // 4. Inspections, Damages & Valuations
         $inspBmw = Inspection::updateOrCreate(['id' => 'insp-bmw-320d'], [
             'tenant_id' => 'tenant-lefkosa', 'vehicle_id' => 'veh-bmw-320d', 'inspector_id' => 'user-kemal',
-            'inspector_name' => 'Kemal Arslan', 'status' => 'FINALIZED', 'model_version' => 'yolov8s-drivehub-v1.4',
+            'inspector_name' => 'Kemal Arslan', 'status' => 'FINALIZED', 'model_version' => config('drivehub.damage_model_version'),
             'inference_time_sec' => 2.9, 'plate_blur_enabled' => true,
             'notes' => 'Clean chassis. Right front door dent and rear bumper scratch confirmed.',
             'checklist' => ['tyres' => 'OK', 'lights' => 'OK', 'interior' => 'OK', 'engineBay' => 'OK'],
@@ -87,7 +87,7 @@ class DatabaseSeeder extends Seeder
 
         $inspQash = Inspection::updateOrCreate(['id' => 'insp-qashqai'], [
             'tenant_id' => 'tenant-lefkosa', 'vehicle_id' => 'veh-qashqai', 'inspector_id' => 'user-kemal',
-            'inspector_name' => 'Kemal Arslan', 'status' => 'FINALIZED', 'model_version' => 'yolov8s-drivehub-v1.4',
+            'inspector_name' => 'Kemal Arslan', 'status' => 'FINALIZED', 'model_version' => config('drivehub.damage_model_version'),
             'inference_time_sec' => 2.6, 'plate_blur_enabled' => true,
             'notes' => 'Panoramic roof & 360 camera working. Light rear left scratch.',
             'checklist' => ['tyres' => 'OK', 'lights' => 'OK', 'interior' => 'OK', 'engineBay' => 'OK'],
@@ -106,7 +106,7 @@ class DatabaseSeeder extends Seeder
 
         $inspGolf = Inspection::updateOrCreate(['id' => 'insp-golf'], [
             'tenant_id' => 'tenant-lefkosa', 'vehicle_id' => 'veh-golf', 'inspector_id' => 'user-kemal',
-            'inspector_name' => 'Kemal Arslan', 'status' => 'FINALIZED', 'model_version' => 'yolov8s-drivehub-v1.4',
+            'inspector_name' => 'Kemal Arslan', 'status' => 'FINALIZED', 'model_version' => config('drivehub.damage_model_version'),
             'inference_time_sec' => 3.1, 'plate_blur_enabled' => true,
             'notes' => 'Confirmed right door dent and rear bumper scratch.',
             'checklist' => ['tyres' => 'OK', 'lights' => 'OK', 'interior' => 'WARN', 'engineBay' => 'OK'],
@@ -132,7 +132,7 @@ class DatabaseSeeder extends Seeder
         ] as $clean) {
             Inspection::updateOrCreate(['id' => $clean['id']], [
                 'tenant_id' => 'tenant-lefkosa', 'vehicle_id' => $clean['veh'], 'inspector_id' => 'user-kemal',
-                'inspector_name' => 'Kemal Arslan', 'status' => 'FINALIZED', 'model_version' => 'yolov8s-drivehub-v1.4',
+                'inspector_name' => 'Kemal Arslan', 'status' => 'FINALIZED', 'model_version' => config('drivehub.damage_model_version'),
                 'inference_time_sec' => 2.5, 'plate_blur_enabled' => true, 'notes' => 'Verified clean inspection.',
                 'checklist' => ['tyres' => 'OK', 'lights' => 'OK', 'interior' => 'OK', 'engineBay' => 'OK'],
                 'submitted_at' => $now->copy()->subDays(3), 'finalized_at' => $now->copy()->subDays(3),

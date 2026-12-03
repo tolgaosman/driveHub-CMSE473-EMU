@@ -10,3 +10,4 @@ Artisan::command('inspire', function () {
 
 Schedule::command('auctions:tick')->everyFiveSeconds()->withoutOverlapping(1);
 Schedule::command('drivehub:backup')->dailyAt('02:00');
+Schedule::command('vin:redecode')->hourly()->withoutOverlapping();

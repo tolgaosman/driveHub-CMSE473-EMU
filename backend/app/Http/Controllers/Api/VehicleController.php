@@ -7,6 +7,7 @@ use App\Models\Auction;
 use App\Models\AuditLog;
 use App\Models\DamageDetection;
 use App\Models\Inspection;
+use App\Models\MediaAsset;
 use App\Models\User;
 use App\Models\Valuation;
 use App\Models\Vehicle;
@@ -151,6 +152,9 @@ class VehicleController extends Controller
             return response()->json(['vehicle' => $existing->toApiArray(), 'existing' => true]);
         }
 
+        $decoded = $this->vinDecoder->decode($check['normalized']);
+        $needsDecoding = ($decoded['source'] ?? null) === 'WMI_FALLBACK';
+
         $vehicle = Vehicle::create([
             'id' => 'veh-'.Str::lower(Str::random(8)),
             'tenant_id' => $user->tenant_id,
@@ -167,6 +171,7 @@ class VehicleController extends Controller
             'status' => 'REGISTERED',
             'notes' => $data['notes'] ?? '',
             'image_accent' => '#1e3a5f',
+            'decode_status' => $needsDecoding ? 'MANUAL_PENDING' : 'DECODED',
         ]);
 
         AuditLog::create([
@@ -177,10 +182,95 @@ class VehicleController extends Controller
             'action' => 'VEHICLE_REGISTERED',
             'resource' => "{$vehicle->vin} ({$vehicle->make} {$vehicle->model})",
             'severity' => 'INFO',
-            'details' => 'Registered with '.number_format($vehicle->mileage_km).' km.',
+            'details' => 'Registered with '.number_format($vehicle->mileage_km).' km.'
+                .($needsDecoding ? ' Details entered manually; VIN queued for decoding (REQ-2.5).' : ''),
         ]);
 
         return response()->json(['vehicle' => $vehicle->toApiArray()], 201);
+    }
+
+    /** REQ-2.6: edits are limited to the owning gallery and recorded field by field */
+    public function update(Request $request, string $id): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->attributes->get('auth_user');
+
+        $data = $request->validate([
+            'make' => ['sometimes', 'required', 'string', 'max:60'],
+            'model' => ['sometimes', 'required', 'string', 'max:90'],
+            'year' => ['sometimes', 'required', 'integer', 'min:1990', 'max:'.(now()->year + 1)],
+            'bodyType' => ['sometimes', 'required', 'string', 'max:40'],
+            'engine' => ['sometimes', 'required', 'string', 'max:60'],
+            'fuel' => ['sometimes', 'required', 'in:Petrol,Diesel,Hybrid,Electric,LPG'],
+            'transmission' => ['sometimes', 'required', 'in:Manual,Automatic'],
+            'color' => ['sometimes', 'required', 'string', 'max:40'],
+            'mileageKm' => ['sometimes', 'required', 'integer', 'min:0', 'max:2000000'],
+            'notes' => ['sometimes', 'nullable', 'string', 'max:2000'],
+        ]);
+
+        $vehicle = Vehicle::with('inspection.damages', 'valuation')->find($id);
+        if (! $vehicle || ($user->role !== 'PLATFORM_ADMIN' && $vehicle->tenant_id !== $user->tenant_id)) {
+            return response()->json(['error' => 'Vehicle not found'], 404);
+        }
+        if (in_array($vehicle->status, ['IN_AUCTION', 'SOLD', 'ARCHIVED'], true)) {
+            return response()->json(['error' => 'A vehicle that is listed or sold can no longer be edited.'], 409);
+        }
+
+        $columns = ['bodyType' => 'body_type', 'mileageKm' => 'mileage_km'];
+        $changes = [];
+        foreach ($data as $field => $value) {
+            $column = $columns[$field] ?? $field;
+            $value ??= '';
+            if ((string) $vehicle->{$column} !== (string) $value) {
+                $changes[$column] = "{$field}: \"{$vehicle->{$column}}\" → \"{$value}\"";
+                $vehicle->{$column} = $value;
+            }
+        }
+        if (! $changes) {
+            return response()->json(['vehicle' => $vehicle->toApiArray()]);
+        }
+        $vehicle->save();
+
+        AuditLog::record(
+            $user,
+            'VEHICLE_UPDATED',
+            "{$vehicle->vin} ({$vehicle->make} {$vehicle->model})",
+            implode('; ', $changes),
+            'INFO',
+            $vehicle->tenant_id
+        );
+
+        // A change in the pricing inputs issues a fresh valuation; earlier ones stay as history
+        if ($vehicle->valuation && array_intersect(array_keys($changes), ['make', 'year', 'mileage_km'])) {
+            $damages = $vehicle->inspection?->damages->map(fn (DamageDetection $d) => $d->toApiArray())->all() ?? [];
+            $this->storeValuation($vehicle, $vehicle->valuation->inspection_id, $damages);
+        }
+
+        return response()->json(['vehicle' => $vehicle->fresh()->toApiArray()]);
+    }
+
+    private function storeValuation(Vehicle $vehicle, ?string $inspectionId, array $damages): array
+    {
+        $calc = $this->valuationService->calculate(
+            $vehicle->make,
+            (int) $vehicle->year,
+            (int) $vehicle->mileage_km,
+            $damages
+        );
+
+        Valuation::create([
+            'id' => 'val-'.Str::lower(Str::random(8)),
+            'tenant_id' => $vehicle->tenant_id,
+            'vehicle_id' => $vehicle->id,
+            'inspection_id' => $inspectionId,
+            'suggested_price' => $calc['suggestedPrice'],
+            'min_price' => $calc['minPrice'],
+            'max_price' => $calc['maxPrice'],
+            'model_version' => $calc['modelVersion'],
+            'factors' => $calc['factors'],
+        ]);
+
+        return $calc;
     }
 
     public function completeInspection(Request $request): JsonResponse
@@ -193,7 +283,8 @@ class VehicleController extends Controller
             'notes' => ['nullable', 'string'],
             'plateBlurEnabled' => ['boolean'],
             'inferenceTimeSec' => ['numeric'],
-            'checklist' => ['required', 'array'],
+            'modelVersion' => ['nullable', 'string', 'max:64'],
+            'checklist' => ['required', 'array:'.implode(',', Inspection::CHECKLIST_ITEMS)],
             'damages' => ['array'],
         ]);
 
@@ -204,6 +295,13 @@ class VehicleController extends Controller
             return response()->json(['error' => 'Vehicle not found in tenant'], 404);
         }
 
+        $checklist = Inspection::normalizeChecklist($data['checklist']);
+        foreach ($checklist as $item => $entry) {
+            if (! in_array($entry['status'], Inspection::CHECKLIST_STATUSES, true) || mb_strlen($entry['note']) > 300) {
+                return response()->json(['error' => "Checklist item \"{$item}\" needs a status of OK, ATTENTION or FAIL and a note of at most 300 characters."], 422);
+            }
+        }
+
         $now = Carbon::now();
         $inspection = Inspection::create([
             'id' => 'insp-'.Str::lower(Str::random(8)),
@@ -212,11 +310,11 @@ class VehicleController extends Controller
             'inspector_id' => $user->id,
             'inspector_name' => $user->full_name,
             'status' => 'FINALIZED',
-            'model_version' => 'yolov8s-drivehub-v1.4',
+            'model_version' => $data['modelVersion'] ?? config('drivehub.damage_model_version'),
             'inference_time_sec' => $data['inferenceTimeSec'] ?? 3.1,
             'plate_blur_enabled' => $data['plateBlurEnabled'] ?? true,
             'notes' => $data['notes'] ?? '',
-            'checklist' => $data['checklist'],
+            'checklist' => $checklist,
             'submitted_at' => $now,
             'finalized_at' => $now,
         ]);
@@ -238,24 +336,12 @@ class VehicleController extends Controller
             ]);
         }
 
-        $calc = $this->valuationService->calculate(
-            $vehicle->make,
-            (int) $vehicle->year,
-            (int) $vehicle->mileage_km,
-            $damages
-        );
+        $calc = $this->storeValuation($vehicle, $inspection->id, $damages);
 
-        Valuation::create([
-            'id' => 'val-'.Str::lower(Str::random(8)),
-            'tenant_id' => $user->tenant_id,
-            'vehicle_id' => $vehicle->id,
-            'inspection_id' => $inspection->id,
-            'suggested_price' => $calc['suggestedPrice'],
-            'min_price' => $calc['minPrice'],
-            'max_price' => $calc['maxPrice'],
-            'model_version' => $calc['modelVersion'],
-            'factors' => $calc['factors'],
-        ]);
+        MediaAsset::where('tenant_id', $user->tenant_id)
+            ->where('vehicle_id', $vehicle->id)
+            ->whereNull('inspection_id')
+            ->update(['inspection_id' => $inspection->id]);
 
         $vehicle->status = 'IN_STOCK';
         $vehicle->save();
@@ -268,7 +354,7 @@ class VehicleController extends Controller
             'action' => 'INSPECTION_FINALIZED',
             'resource' => "{$vehicle->vin} ({$vehicle->make} {$vehicle->model})",
             'severity' => 'INFO',
-            'details' => "Finalized YOLOv8 report. AI Valuation £{$calc['suggestedPrice']}.",
+            'details' => "Finalized {$inspection->model_version} report. AI Valuation £{$calc['suggestedPrice']}.",
         ]);
 
         $notifications = app(NotificationService::class);

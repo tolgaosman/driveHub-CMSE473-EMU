@@ -40,7 +40,7 @@ class AiVisionClient
 
         return [
             'engine' => 'laravel-fallback',
-            'modelVersion' => 'yolov8n-drivehub-v1.4',
+            'modelVersion' => 'laravel-fallback',
             'device' => 'fallback',
             'vehicleDetected' => true,
             'inferenceTimeSec' => 2.8,

@@ -15,6 +15,8 @@ return [
     // REQ-3.2: resumable upload chunk size
     'upload_chunk_bytes' => (int) env('UPLOAD_CHUNK_BYTES', 5 * 1024 * 1024),
 
+    'vin_live_lookup' => (bool) env('VIN_LIVE_LOOKUP', true),
+
     'damage_model_version' => env('DAMAGE_MODEL_VERSION', 'opencv-heuristic-v1'),
 
     // Used to build links inside e-mails

@@ -23,6 +23,26 @@ class Inspection extends Model
         'finalized_at' => 'datetime',
     ];
 
+    public const CHECKLIST_ITEMS = ['tyres', 'lights', 'interior', 'engineBay', 'glass', 'documents'];
+
+    public const CHECKLIST_STATUSES = ['OK', 'ATTENTION', 'FAIL'];
+
+    /** REQ-3.6: every item carries a status and a note; older records stored a bare status string */
+    public static function normalizeChecklist(?array $raw): array
+    {
+        $result = [];
+        foreach (self::CHECKLIST_ITEMS as $item) {
+            $value = $raw[$item] ?? 'OK';
+            $status = is_array($value) ? ($value['status'] ?? 'OK') : $value;
+            $result[$item] = [
+                'status' => $status === 'WARN' ? 'ATTENTION' : $status,
+                'note' => is_array($value) ? (string) ($value['note'] ?? '') : '',
+            ];
+        }
+
+        return $result;
+    }
+
     public function damages(): HasMany
     {
         return $this->hasMany(DamageDetection::class);
@@ -42,7 +62,7 @@ class Inspection extends Model
             'inferenceTimeSec' => (float) $this->inference_time_sec,
             'plateBlurEnabled' => (bool) $this->plate_blur_enabled,
             'notes' => $this->notes ?? '',
-            'checklist' => $this->checklist ?? ['tyres' => 'OK', 'lights' => 'OK', 'interior' => 'OK', 'engineBay' => 'OK'],
+            'checklist' => self::normalizeChecklist($this->checklist),
             'damages' => $this->damages->map(fn (DamageDetection $d) => $d->toApiArray())->values()->all(),
             'submittedAt' => $this->submitted_at?->toISOString(),
             'finalizedAt' => $this->finalized_at?->toISOString(),

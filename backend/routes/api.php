@@ -25,6 +25,12 @@ Route::get('/auth/invitation', [AccountController::class, 'showInvitation'])->mi
 Route::post('/auth/accept-invitation', [AccountController::class, 'acceptInvitation'])->middleware('throttle:10,1');
 Route::get('/exchange-rate', [PlatformController::class, 'exchangeRate']);
 
+// Signed chunk upload: the expiring signature stands in for the session token (NFR-SEC6)
+Route::put('/uploads/{id}/chunks/{index}', [UploadController::class, 'putChunk'])
+    ->whereNumber('index')
+    ->middleware('signed:relative')
+    ->name('uploads.chunk');
+
 // Protected JWT Multi-Tenant Routes
 Route::middleware(['jwt'])->group(function () {
     Route::post('/auth/verify-2fa', [AuthController::class, 'verify2fa'])
@@ -46,6 +52,10 @@ Route::middleware(['jwt'])->group(function () {
 
     Route::get('/vehicles', [VehicleController::class, 'index']);
     Route::get('/vehicles/{id}', [VehicleController::class, 'show']);
+    Route::put('/vehicles/{id}', [VehicleController::class, 'update'])
+        ->middleware('role:GALLERY_MANAGER,PLATFORM_ADMIN');
+    Route::get('/vehicles/{id}/media', [UploadController::class, 'vehicleMedia']);
+    Route::get('/media/{id}', [UploadController::class, 'media']);
 
     Route::post('/vehicles', [VehicleController::class, 'store'])
         ->middleware('role:INSPECTOR,GALLERY_MANAGER,PLATFORM_ADMIN');
