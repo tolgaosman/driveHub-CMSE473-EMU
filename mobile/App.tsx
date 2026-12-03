@@ -373,8 +373,8 @@ export default function App() {
                             y={d.bbox.y * 0.6}
                             width={d.bbox.width}
                             height={d.bbox.height * 0.6}
-                            fill="rgba(229, 96, 10, 0.18)"
-                            stroke="#e5600a"
+                            fill="rgba(56, 189, 248, 0.18)"
+                            stroke="#38bdf8"
                             strokeWidth="0.9"
                           />
                           <SvgText x={d.bbox.x} y={d.bbox.y * 0.6 - 1} fill="#f5f5f3" fontSize="3">
@@ -491,7 +491,7 @@ const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: '#121211' },
   container: { padding: 16, gap: 12 },
   headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  brandTag: { color: '#e5600a', fontSize: 11, fontWeight: '700', letterSpacing: 1 },
+  brandTag: { color: '#38bdf8', fontSize: 11, fontWeight: '700', letterSpacing: 1 },
   title: { color: '#f5f5f3', fontSize: 17, fontWeight: '700', marginTop: 2 },
   netPill: {
     minHeight: 44,
@@ -504,7 +504,7 @@ const styles = StyleSheet.create({
   netPillText: { color: '#f5f5f3', fontSize: 11, fontWeight: '700' },
   banner: {
     backgroundColor: '#1a1a18',
-    borderColor: '#e5600a',
+    borderColor: '#0ea5e9',
     borderWidth: 1,
     borderRadius: 8,
     padding: 10,
@@ -529,7 +529,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#2c2c29',
   },
-  stepTabActive: { borderColor: '#e5600a', backgroundColor: '#261a12' },
+  stepTabActive: { borderColor: '#38bdf8', backgroundColor: '#0c2438' },
   stepTabText: { color: '#9c9c96', fontSize: 11, fontWeight: '600' },
   stepTabTextActive: { color: '#f5f5f3' },
   sectionTitle: { color: '#f5f5f3', fontSize: 13, fontWeight: '700' },
@@ -592,7 +592,7 @@ const styles = StyleSheet.create({
   primaryBtn: {
     minHeight: 48,
     borderRadius: 8,
-    backgroundColor: '#e5600a',
+    backgroundColor: '#0ea5e9',
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 4,
