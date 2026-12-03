@@ -7,7 +7,8 @@ Write-Host "==> Starting DriveHub Release 1.1 Services..." -ForegroundColor Cyan
 function Add-MissingSettings($examplePath, $targetPath) {
     if (-not (Test-Path $targetPath)) { Copy-Item $examplePath $targetPath; return }
     $have = Get-Content $targetPath -Encoding UTF8 | ForEach-Object { ($_ -split '=', 2)[0].Trim() }
-    $missing = Get-Content $examplePath -Encoding UTF8 | Where-Object { $_ -match '^[A-Z_]+=' -and ($have -notcontains ($_ -split '=', 2)[0]) }
+    # Case-sensitive operators: under a Turkish locale -match does not accept "I" as part of [A-Z]
+    $missing = Get-Content $examplePath -Encoding UTF8 | Where-Object { $_ -cmatch '^[A-Z0-9_]+=' -and ($have -cnotcontains ($_ -split '=', 2)[0]) }
     if ($missing) { Add-Content -Path $targetPath -Value (@("") + $missing) -Encoding UTF8 }
 }
 
@@ -20,7 +21,8 @@ if (-not (Test-Path "database\database.sqlite")) {
     New-Item -ItemType File -Path "database\database.sqlite" -Force | Out-Null
 }
 php artisan migrate --seed --force | Out-Null
-Start-Process -FilePath "php" -ArgumentList "-d", "opcache.enable=1", "-d", "opcache.enable_cli=1", "-S", "127.0.0.1:8000", "-t", "public", "public/index.php" -WorkingDirectory "$root\backend" -WindowStyle Hidden
+# Camera photos are larger than PHP's 2 MB default upload limit
+Start-Process -FilePath "php" -ArgumentList "-d", "upload_max_filesize=20M", "-d", "post_max_size=25M", "-d", "opcache.enable=1", "-d", "opcache.enable_cli=1", "-S", "127.0.0.1:8000", "-t", "public", "public/index.php" -WorkingDirectory "$root\backend" -WindowStyle Hidden
 Start-Process -FilePath "php" -ArgumentList "artisan", "reverb:start" -WorkingDirectory "$root\backend" -WindowStyle Hidden
 Start-Process -FilePath "php" -ArgumentList "artisan", "schedule:work" -WorkingDirectory "$root\backend" -WindowStyle Hidden
 Pop-Location
