@@ -3,18 +3,27 @@
 namespace App\Services;
 
 use App\Models\Auction;
+use App\Models\AuditLog;
 use App\Models\Bid;
 use App\Models\Sale;
 use App\Models\User;
 use App\Models\Vehicle;
+use Illuminate\Database\DetectsConcurrencyErrors;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 class AtomicAuctionService
 {
+    use DetectsConcurrencyErrors;
+
+    public function __construct(private AuctionEvents $events) {}
+
     /**
-     * Atomic transactional bid sequencer enforcing REQ-7.2..7.6, BR-3, BR-4, REQ-6.4.
+     * Atomic transactional bid sequencer enforcing REQ-7.1..7.6, BR-3, BR-4, REQ-6.4.
+     * An unexpected failure pauses the auction instead of letting it run in an unknown state (NFR-S4).
      */
     public function placeBid(
         string $auctionId,
@@ -23,8 +32,49 @@ class AtomicAuctionService
         string $clientRequestId,
         ?Carbon $now = null
     ): array {
+        try {
+            $outcome = $this->sequence($auctionId, $bidder, $amount, $clientRequestId, $now ?? Carbon::now());
+        } catch (UniqueConstraintViolationException) {
+            // The same request arrived twice at once; the first copy won (REQ-7.5)
+            return ['accepted' => false, 'statusCode' => 409, 'reason' => 'DUPLICATE'];
+        } catch (\Throwable $e) {
+            // Lock contention is expected under load and safe to retry
+            if ($this->causedByConcurrencyError($e)) {
+                return ['accepted' => false, 'statusCode' => 409, 'reason' => 'BUSY_RETRY'];
+            }
+            Log::error('Bid sequencer failure', ['auction' => $auctionId, 'error' => $e->getMessage()]);
+            $this->pause($auctionId, $e->getMessage());
+
+            return ['accepted' => false, 'statusCode' => 503, 'reason' => 'AUCTION_PAUSED'];
+        }
+
+        $auction = $outcome['auction'] ?? null;
+        $previousBidderId = $outcome['previousBidderId'] ?? null;
+        unset($outcome['previousBidderId']);
+
+        // Broadcast and notify outside the transaction so they never hold the auction lock
+        if ($auction) {
+            try {
+                if ($previousBidderId) {
+                    $this->events->outbid($auction, $previousBidderId);
+                }
+                $this->events->broadcast($auction, $outcome['extended'] ? 'EXTENDED' : 'BID');
+            } catch (\Throwable $e) {
+                Log::warning('Post-bid side effects failed', ['auction' => $auctionId, 'error' => $e->getMessage()]);
+            }
+        }
+
+        return $outcome;
+    }
+
+    private function sequence(
+        string $auctionId,
+        User $bidder,
+        int $amount,
+        string $clientRequestId,
+        Carbon $now
+    ): array {
         $startHr = hrtime(true);
-        $now = $now ?? Carbon::now();
 
         return DB::transaction(function () use ($auctionId, $bidder, $amount, $clientRequestId, $now, $startHr) {
             /** @var Auction|null $auction */
@@ -79,6 +129,9 @@ class AtomicAuctionService
                 ];
             };
 
+            if ($auction->status === 'PAUSED') {
+                return $reject('REJECTED_CLOSED', 'AUCTION_PAUSED');
+            }
             if (! in_array($auction->status, ['LIVE', 'EXTENDED'], true) || $now->greaterThanOrEqualTo($auction->ends_at)) {
                 return $reject('REJECTED_CLOSED', 'CLOSED');
             }
@@ -111,6 +164,7 @@ class AtomicAuctionService
             }
 
             // Demote previous highest bid to OUTBID
+            $previous = Bid::where('auction_id', $auction->id)->where('status', 'ACCEPTED')->first();
             Bid::where('auction_id', $auction->id)
                 ->where('status', 'ACCEPTED')
                 ->update(['status' => 'OUTBID']);
@@ -151,19 +205,15 @@ class AtomicAuctionService
                 'server_timestamp' => $serverTs,
             ]);
 
-            $bidPayload = $bid->toApiArray();
-            try {
-                event(new \App\Events\AuctionUpdatedEvent($auction->toApiArray(), $bidPayload, $extended));
-            } catch (\Throwable) {
-                // Non-blocking broadcast when WebSocket/Reverb broker is offline
-            }
-
             return [
                 'accepted' => true,
                 'statusCode' => 200,
-                'bid' => $bidPayload,
+                'bid' => $bid->toApiArray(),
                 'extended' => $extended,
                 'auction' => $auction,
+                'previousBidderId' => $previous && $previous->bidder_tenant_id !== $bidder->tenant_id
+                    ? $previous->bidder_id
+                    : null,
             ];
         });
     }
@@ -171,20 +221,24 @@ class AtomicAuctionService
     /** UC17 & UC18: Close auction, compare reserve, record Sale + certificate hash */
     public function closeAuction(Auction $auction): string
     {
-        return DB::transaction(function () use ($auction) {
+        $closedNow = false;
+        $auction = DB::transaction(function () use ($auction, &$closedNow) {
             $auction = Auction::where('id', $auction->id)->lockForUpdate()->firstOrFail();
-            if (in_array($auction->status, ['SOLD', 'NOT_SOLD'], true)) {
-                return $auction->status;
+            if (! in_array($auction->status, ['LIVE', 'EXTENDED', 'PAUSED'], true)) {
+                return $auction;
             }
 
+            $closedNow = true;
             $met = $auction->sequence_no > 0 && $auction->highest_bid >= $auction->reserve_price;
             $vehicle = Vehicle::find($auction->vehicle_id);
 
+            $auction->status = $met ? 'SOLD' : 'NOT_SOLD';
             if ($met) {
-                $auction->status = 'SOLD';
                 $auction->reserve_met = true;
-                $auction->save();
+            }
+            $auction->save();
 
+            if ($met) {
                 Sale::updateOrCreate(
                     ['auction_id' => $auction->id],
                     [
@@ -195,24 +249,49 @@ class AtomicAuctionService
                         'certificate_hash' => 'SHA256-DH-'.strtoupper(Str::random(16)),
                     ]
                 );
-
-                if ($vehicle) {
-                    $vehicle->status = 'SOLD';
-                    $vehicle->save();
-                }
-
-                return 'SOLD';
             }
 
-            $auction->status = 'NOT_SOLD';
-            $auction->save();
             if ($vehicle) {
-                $vehicle->status = 'IN_STOCK';
+                $vehicle->status = $met ? 'SOLD' : 'IN_STOCK';
                 $vehicle->save();
             }
 
-            return 'NOT_SOLD';
+            return $auction;
         });
+
+        if ($closedNow) {
+            try {
+                $this->events->closed($auction);
+            } catch (\Throwable $e) {
+                Log::warning('Post-close side effects failed', ['auction' => $auction->id, 'error' => $e->getMessage()]);
+            }
+        }
+
+        return $auction->status;
+    }
+
+    /** NFR-S4: stop the clock and record why */
+    public function pause(string $auctionId, string $cause): void
+    {
+        try {
+            $paused = Auction::where('id', $auctionId)
+                ->whereIn('status', ['LIVE', 'EXTENDED'])
+                ->update(['status' => 'PAUSED', 'paused_at' => Carbon::now()]);
+            if (! $paused) {
+                return;
+            }
+            $auction = Auction::findOrFail($auctionId);
+            AuditLog::record(
+                null,
+                'AUCTION_PAUSED',
+                $auctionId,
+                'Paused automatically after a sequencer failure: '.Str::limit($cause, 200),
+                'ERROR',
+                $auction->tenant_id
+            );
+            $this->events->broadcast($auction, 'PAUSED');
+        } catch (\Throwable $e) {
+            Log::critical('Could not pause auction', ['auction' => $auctionId, 'error' => $e->getMessage()]);
+        }
     }
 }
-

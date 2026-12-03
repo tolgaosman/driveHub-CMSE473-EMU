@@ -10,6 +10,7 @@ use App\Models\Inspection;
 use App\Models\User;
 use App\Models\Valuation;
 use App\Models\Vehicle;
+use App\Services\NotificationService;
 use App\Services\ValuationService;
 use App\Services\VinDecoderService;
 use Illuminate\Http\JsonResponse;
@@ -245,6 +246,14 @@ class VehicleController extends Controller
             'severity' => 'INFO',
             'details' => "Finalized YOLOv8 report. AI Valuation £{$calc['suggestedPrice']}.",
         ]);
+
+        $notifications = app(NotificationService::class);
+        $notifications->notify(
+            $notifications->managersOf($vehicle->tenant_id),
+            'AI_REPORT_READY',
+            "Inspection report ready: {$vehicle->year} {$vehicle->make} {$vehicle->model}",
+            'Suggested price £'.number_format($calc['suggestedPrice']).'.'
+        );
 
         return response()->json(['vehicle' => $vehicle->fresh()->toApiArray()]);
     }

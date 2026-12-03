@@ -16,13 +16,14 @@ class Auction extends Model
         'id', 'tenant_id', 'vehicle_id', 'start_price', 'reserve_price',
         'reserve_met', 'min_increment', 'highest_bid', 'highest_bidder_tenant_id',
         'highest_bidder_alias', 'sequence_no', 'extensions_count', 'max_extensions',
-        'visibility', 'starts_at', 'ends_at', 'status', 'connected_bidders',
+        'visibility', 'starts_at', 'ends_at', 'status', 'connected_bidders', 'paused_at',
     ];
 
     protected $casts = [
         'reserve_met' => 'boolean',
         'starts_at' => 'datetime',
         'ends_at' => 'datetime',
+        'paused_at' => 'datetime',
     ];
 
     public function tenant(): BelongsTo
@@ -71,7 +72,8 @@ class Auction extends Model
             'startsAt' => $this->starts_at?->toISOString(),
             'endsAt' => $this->ends_at?->toISOString(),
             'status' => $this->status,
-            'connectedBidders' => (int) $this->connected_bidders,
+            // Galleries that have actually bid in this room
+            'connectedBidders' => $this->bids->pluck('bidder_tenant_id')->unique()->count(),
             'bids' => $this->bids->map(fn (Bid $b) => $b->toApiArray())->values()->all(),
             'sale' => $this->sale?->toApiArray(),
         ];

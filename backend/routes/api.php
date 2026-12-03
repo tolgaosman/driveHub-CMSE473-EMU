@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\AuctionController;
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\PlatformController;
 use App\Http\Controllers\Api\UploadController;
 use App\Http\Controllers\Api\VehicleController;
@@ -54,8 +55,18 @@ Route::middleware(['jwt'])->group(function () {
         ->middleware('role:DEALER,GALLERY_MANAGER,PLATFORM_ADMIN');
     Route::post('/auctions', [AuctionController::class, 'store'])
         ->middleware('role:GALLERY_MANAGER,PLATFORM_ADMIN');
+    Route::post('/auctions/{id}/cancel', [AuctionController::class, 'cancel'])
+        ->middleware('role:GALLERY_MANAGER,PLATFORM_ADMIN');
+    Route::post('/auctions/{id}/resume', [AuctionController::class, 'resume'])
+        ->middleware('role:PLATFORM_ADMIN');
     Route::post('/auctions/{id}/bids', [AuctionController::class, 'placeBid'])
         ->middleware('throttle:bids');
+
+    Route::get('/notifications', [NotificationController::class, 'index']);
+    Route::post('/notifications/read-all', [NotificationController::class, 'readAll']);
+    Route::post('/notifications/{id}/read', [NotificationController::class, 'read']);
+    Route::get('/me/notification-preferences', [NotificationController::class, 'preferences']);
+    Route::put('/me/notification-preferences', [NotificationController::class, 'updatePreferences']);
 
     Route::get('/reports/summary', [PlatformController::class, 'reportsSummary']);
     Route::get('/admin/overview', [PlatformController::class, 'adminOverview'])

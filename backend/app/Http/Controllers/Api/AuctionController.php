@@ -8,6 +8,8 @@ use App\Models\AuditLog;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Services\AtomicAuctionService;
+use App\Services\AuctionEvents;
+use App\Services\AuctionLifecycleService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -15,18 +17,11 @@ use Illuminate\Support\Str;
 
 class AuctionController extends Controller
 {
-    public function __construct(private AtomicAuctionService $auctionService) {}
-
-    private function settleExpiredAuctions(): void
-    {
-        $expired = Auction::whereIn('status', ['LIVE', 'EXTENDED'])
-            ->where('ends_at', '<=', Carbon::now())
-            ->get();
-
-        foreach ($expired as $auction) {
-            $this->auctionService->closeAuction($auction);
-        }
-    }
+    public function __construct(
+        private AtomicAuctionService $auctionService,
+        private AuctionLifecycleService $lifecycle,
+        private AuctionEvents $events
+    ) {}
 
     /** REQ-7.1: auction rooms are limited to verified dealers; managers and admins observe */
     private function roomBlocked(User $user): ?JsonResponse
@@ -45,7 +40,7 @@ class AuctionController extends Controller
         if ($blocked = $this->roomBlocked($user)) {
             return $blocked;
         }
-        $this->settleExpiredAuctions();
+        $this->lifecycle->tick(); // safety net when the scheduler is not running
 
         $auctions = Auction::with(['tenant', 'vehicle.inspection.damages', 'vehicle.valuation', 'bids', 'sale'])
             ->orderByDesc('created_at')
@@ -66,7 +61,7 @@ class AuctionController extends Controller
         if ($blocked = $this->roomBlocked($user)) {
             return $blocked;
         }
-        $this->settleExpiredAuctions();
+        $this->lifecycle->tick(); // safety net when the scheduler is not running
         $auction = Auction::with(['tenant', 'vehicle.inspection.damages', 'vehicle.valuation', 'bids', 'sale'])->find($id);
 
         if (! $auction) {
@@ -107,6 +102,13 @@ class AuctionController extends Controller
             return response()->json(['error' => 'Vehicle inspection must be finalized before auctioning (BR-2).'], 400);
         }
 
+        $alreadyListed = Auction::where('vehicle_id', $vehicle->id)
+            ->whereIn('status', ['SCHEDULED', 'LIVE', 'EXTENDED', 'PAUSED'])
+            ->exists();
+        if ($alreadyListed) {
+            return response()->json(['error' => 'This vehicle already has an open auction.'], 409);
+        }
+
         $now = Carbon::now();
         $launch = $data['launchImmediately'] ?? true;
         $startsAt = (! $launch && ! empty($data['startsAt']))
@@ -129,7 +131,7 @@ class AuctionController extends Controller
             'starts_at' => $startsAt,
             'ends_at' => $startsAt->copy()->addMinutes($data['durationMinutes'] ?? 20),
             'status' => $launch ? 'LIVE' : 'SCHEDULED',
-            'connected_bidders' => $launch ? 8 : 0,
+            'connected_bidders' => 0,
         ]);
 
         $vehicle->status = 'IN_AUCTION';
@@ -146,10 +148,46 @@ class AuctionController extends Controller
             'details' => "Start £{$auction->start_price}, Hidden Reserve £{$auction->reserve_price}, Status {$auction->status}.",
         ]);
 
+        if ($launch) {
+            $this->events->started($auction);
+        }
+
         return response()->json([
             'auction' => $auction->toApiArrayFor($user->role, $user->tenant_id),
             'vehicle' => $vehicle->toApiArray(),
         ], 201);
+    }
+
+    /** REQ-6.6 */
+    public function cancel(Request $request, string $id): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->attributes->get('auth_user');
+        $auction = Auction::find($id);
+        if (! $auction || ($user->role !== 'PLATFORM_ADMIN' && $auction->tenant_id !== $user->tenant_id)) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
+        if (! $this->lifecycle->cancel($auction, $user)) {
+            return response()->json(['error' => 'Only an auction that has not started can be cancelled.'], 409);
+        }
+
+        return response()->json(['auction' => $auction->toApiArrayFor($user->role, $user->tenant_id)]);
+    }
+
+    /** NFR-S4 */
+    public function resume(Request $request, string $id): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->attributes->get('auth_user');
+        $auction = Auction::find($id);
+        if (! $auction) {
+            return response()->json(['error' => 'Auction not found'], 404);
+        }
+        if (! $this->lifecycle->resume($auction, $user)) {
+            return response()->json(['error' => 'Auction is not paused.'], 409);
+        }
+
+        return response()->json(['auction' => $auction->toApiArrayFor($user->role, $user->tenant_id)]);
     }
 
     public function placeBid(Request $request, string $id): JsonResponse

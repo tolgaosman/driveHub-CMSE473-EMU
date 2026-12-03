@@ -12,7 +12,7 @@ class User extends Authenticatable
 
     protected $fillable = [
         'id', 'tenant_id', 'full_name', 'email', 'password', 'role',
-        'is_active', 'two_factor_enabled', 'avatar_initials',
+        'is_active', 'two_factor_enabled', 'avatar_initials', 'notification_prefs',
     ];
 
     protected $hidden = ['password', 'remember_token'];
@@ -20,6 +20,7 @@ class User extends Authenticatable
     protected $casts = [
         'is_active' => 'boolean',
         'two_factor_enabled' => 'boolean',
+        'notification_prefs' => 'array',
     ];
 
     public function tenant(): BelongsTo
