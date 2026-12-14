@@ -42,7 +42,7 @@ All measurements below were captured against live running instances of the Larav
 |---|---|---|
 | **Python Vision Linter** | `ai-service\.venv\Scripts\flake8.exe app tests --max-line-length=100` | **0 warnings / 0 errors** |
 | **Python Vision Unit & API Tests** | `ai-service\.venv\Scripts\python.exe -m pytest -q` | **8 / 8 passed (`8.63 s`)** |
-| **Laravel SRS & Security Feature Suite** | `cd backend && php artisan test` | **46 / 46 passed (`386` assertions, `21.07 s`)** |
+| **Laravel SRS & Security Feature Suite** | `cd backend && php artisan test` | **48 / 48 passed (`395` assertions, 14.12.2026)** |
 | **Next.js 15 TypeScript & Production Build** | `cd frontend && npx tsc --noEmit && npm run build` | **0 TypeScript errors · 14/14 routes compiled cleanly** |
 | **Mobile Expo TypeScript Check** | `cd mobile && npm run typecheck` | **0 TypeScript errors** *(physical device/emulator E2E unverified)* |
 
