@@ -240,14 +240,21 @@ class AtomicAuctionService
             $auction->save();
 
             if ($met) {
+                $soldAt = Carbon::now();
+                // REQ-6.7: the digest is derived from the sale record, so an altered certificate can be detected
+                $digest = hash('sha256', implode('|', [
+                    $auction->id, $vehicle?->vin, $auction->highest_bidder_alias,
+                    $auction->highest_bid, $auction->sequence_no, $soldAt->toIso8601String(),
+                ]));
+
                 Sale::updateOrCreate(
                     ['auction_id' => $auction->id],
                     [
                         'id' => 'sale-'.Str::lower(Str::random(8)),
                         'winning_tenant_name' => $auction->highest_bidder_alias ?? 'Verified Dealer',
                         'final_price' => $auction->highest_bid,
-                        'sold_at' => Carbon::now(),
-                        'certificate_hash' => 'SHA256-DH-'.strtoupper(Str::random(16)),
+                        'sold_at' => $soldAt,
+                        'certificate_hash' => 'SHA256-DH-'.strtoupper(substr($digest, 0, 16)),
                     ]
                 );
             }

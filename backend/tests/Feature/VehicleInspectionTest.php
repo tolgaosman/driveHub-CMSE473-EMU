@@ -172,4 +172,27 @@ class VehicleInspectionTest extends TestCase
         $this->assertSame(hash('sha256', $rawBytes), $offlineAsset['sha256']);
         $this->assertFalse($offlineAsset['metadata']['privacyBlurred']);
     }
+
+    public function test_repeating_the_complete_request_keeps_the_stored_photo(): void
+    {
+        $raw = str_repeat('R', 512);
+        Http::fake(['*/v1/blur' => Http::response(['detail' => 'offline'], 503)]);
+
+        $init = $this->as('user-kemal')->postJson('/api/uploads/init', [
+            'vehicleId' => 'veh-golf', 'angle' => 'left', 'fileName' => 'left.jpg',
+            'totalBytes' => strlen($raw), 'totalChunks' => 1,
+        ])->assertCreated()->json();
+        $this->as('user-kemal')->patchJson("/api/uploads/{$init['uploadId']}/chunk", [
+            'chunkIndex' => 0, 'dataBase64' => base64_encode($raw),
+        ])->assertOk();
+
+        $first = $this->as('user-kemal')->postJson("/api/uploads/{$init['uploadId']}/complete")
+            ->assertCreated()->json('asset');
+        // The client lost the response and sends the same request again
+        $again = $this->as('user-kemal')->postJson("/api/uploads/{$init['uploadId']}/complete")
+            ->assertOk()->json('asset');
+
+        $this->assertSame($first['id'], $again['id']);
+        $this->assertSame($raw, Storage::disk('local')->get(MediaAsset::findOrFail($first['id'])->storage_key));
+    }
 }

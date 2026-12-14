@@ -76,6 +76,13 @@ class AuctionLifecycleTest extends TestCase
         $this->artisan('auctions:tick')->assertSuccessful();
 
         $this->assertSame('SOLD', Auction::find($id)->status);
+        $auction = Auction::find($id);
+        $sale = Sale::where('auction_id', $id)->firstOrFail();
+        $expected = hash('sha256', implode('|', [
+            $id, $auction->vehicle->vin, $auction->highest_bidder_alias,
+            $auction->highest_bid, $auction->sequence_no, $sale->sold_at->toIso8601String(),
+        ]));
+        $this->assertSame('SHA256-DH-'.strtoupper(substr($expected, 0, 16)), $sale->certificate_hash);
         $this->assertTrue(Notification::where('user_id', 'user-selim')->where('type', 'AUCTION_WON')->exists());
         $this->assertTrue(Notification::where('user_id', 'user-mehmet')->where('type', 'AUCTION_LOST')->exists());
         $this->assertTrue(Notification::where('user_id', 'user-ayse')->where('type', 'SELLER_RESULT')->exists());

@@ -229,6 +229,16 @@ class UploadController extends Controller
             return response()->json(['error' => 'Upload session not found'], 404);
         }
 
+        // A repeated request must not reassemble: the chunks are gone and the photo would be emptied
+        if ($session->status === 'COMPLETED') {
+            $existing = MediaAsset::where('tenant_id', $user->tenant_id)
+                ->where('storage_key', 'like', "%/media/{$session->id}.%")
+                ->firstOrFail()
+                ->toApiArray();
+
+            return response()->json(['mediaAsset' => $existing, 'asset' => $existing]);
+        }
+
         $confirmed = $session->confirmed_chunks ?? [];
         if (count($confirmed) < $session->total_chunks) {
             return response()->json([

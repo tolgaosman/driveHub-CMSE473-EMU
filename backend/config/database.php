@@ -41,7 +41,8 @@ return [
             'busy_timeout' => null,
             'journal_mode' => null,
             'synchronous' => null,
-            'transaction_mode' => 'DEFERRED',
+            // IMMEDIATE takes the write lock at BEGIN so busy_timeout applies; DEFERRED fails at once with "database is locked"
+            'transaction_mode' => 'IMMEDIATE',
         ],
 
         'mysql' => [
