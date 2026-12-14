@@ -11,6 +11,14 @@ export interface Session {
   label: string;
 }
 
+export interface TwoFactorChallenge {
+  requiresTwoFactor: true;
+  setupRequired: boolean;
+  challengeToken: string;
+  secret?: string;
+  otpauthUrl?: string;
+}
+
 export interface Analysis {
   modelVersion?: string;
   inferenceTimeSec?: number;
@@ -51,16 +59,40 @@ export class DriveHubMobileClient {
     else await SecureStore.deleteItemAsync(SESSION_KEY);
   }
 
-  async login(baseUrl: string, email: string, password: string): Promise<Session> {
+  async login(baseUrl: string, email: string, password: string): Promise<Session | TwoFactorChallenge> {
     const url = baseUrl.replace(/\/+$/, '');
     const res = await fetch(`${url}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ email, password }),
     });
+    const data = await read<
+      | { token: string; refreshToken: string; user: { fullName: string; tenantName: string } }
+      | TwoFactorChallenge
+    >(res, 'Sign-in failed');
+    if ('requiresTwoFactor' in data) {
+      return data;
+    }
+    const session = {
+      baseUrl: url,
+      token: data.token,
+      refreshToken: data.refreshToken,
+      label: `${data.user.fullName} · ${data.user.tenantName}`,
+    };
+    await this.store(session);
+    return session;
+  }
+
+  async completeTwoFactorLogin(baseUrl: string, challengeToken: string, code: string): Promise<Session> {
+    const url = baseUrl.replace(/\/+$/, '');
+    const res = await fetch(`${url}/api/auth/login/2fa`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ challengeToken, code }),
+    });
     const data = await read<{ token: string; refreshToken: string; user: { fullName: string; tenantName: string } }>(
       res,
-      'Sign-in failed'
+      '2FA verification failed'
     );
     const session = {
       baseUrl: url,

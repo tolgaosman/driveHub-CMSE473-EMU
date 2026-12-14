@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\JwtService;
+use App\Services\TotpService;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -117,5 +118,97 @@ class SecurityTest extends TestCase
         $this->postJson('/api/auth/login', $bad)
             ->assertStatus(429)
             ->assertHeader('X-Content-Type-Options', 'nosniff');
+    }
+
+    public function test_managers_and_admins_must_complete_rfc6238_2fa_when_demo_mode_is_off(): void
+    {
+        config(['drivehub.demo_mode' => false]);
+
+        // Unenrolled manager gets first-time Base32 secret + otpauth URI and NO access/refresh token
+        User::where('id', 'user-ayse')->update([
+            'two_factor_enabled' => false,
+            'two_factor_secret' => null,
+            'two_factor_confirmed_at' => null,
+        ]);
+
+        $step1 = $this->postJson('/api/auth/login', [
+            'email' => 'ayse.kaya@gallery-lefkosa.com',
+            'password' => 'password123',
+        ])->assertOk()->json();
+
+        $this->assertTrue($step1['requiresTwoFactor']);
+        $this->assertTrue($step1['setupRequired']);
+        $this->assertArrayNotHasKey('token', $step1);
+        $this->assertArrayNotHasKey('refreshToken', $step1);
+        $this->assertStringStartsWith('otpauth://totp/', $step1['otpauthUrl']);
+
+        // Challenge token must NOT grant access to protected endpoints
+        $this->withHeader('Authorization', "Bearer {$step1['challengeToken']}")
+            ->getJson('/api/vehicles')
+            ->assertStatus(401);
+
+        // Hardcoded demo code "473017" must be rejected when DEMO_MODE=false
+        $this->postJson('/api/auth/login/2fa', [
+            'challengeToken' => $step1['challengeToken'],
+            'code' => '473017',
+        ])->assertStatus(422);
+
+        // Valid RFC 6238 TOTP computed from user's random Base32 secret completes login
+        $code = app(TotpService::class)->codeFor($step1['secret']);
+        $session = $this->postJson('/api/auth/login/2fa', [
+            'challengeToken' => $step1['challengeToken'],
+            'code' => $code,
+        ])->assertOk()->json();
+
+        $this->assertNotEmpty($session['token']);
+        $this->assertNotEmpty($session['refreshToken']);
+        $this->assertNotNull(User::findOrFail('user-ayse')->two_factor_confirmed_at);
+
+        // Subsequent login requires 2FA without re-exposing the secret
+        $step1Again = $this->postJson('/api/auth/login', [
+            'email' => 'ayse.kaya@gallery-lefkosa.com',
+            'password' => 'password123',
+        ])->assertOk()->json();
+        $this->assertTrue($step1Again['requiresTwoFactor']);
+        $this->assertFalse($step1Again['setupRequired']);
+        $this->assertArrayNotHasKey('secret', $step1Again);
+
+        // Dealer login still succeeds in a single step when DEMO_MODE=false
+        $dealer = $this->postJson('/api/auth/login', [
+            'email' => 'mehmet.d@girnemotors.com',
+            'password' => 'password123',
+        ])->assertOk()->json();
+        $this->assertNotEmpty($dealer['token']);
+    }
+
+    public function test_general_api_rate_limit_blocks_flooding_without_breaking_polling_or_uploads(): void
+    {
+        // 1. General API endpoints enforce throttle:api when limit is exceeded
+        config(['drivehub.api_rate_per_minute' => 4]);
+        for ($i = 0; $i < 4; $i++) {
+            $this->as('user-ayse')->getJson('/api/vehicles')->assertOk();
+        }
+        $this->as('user-ayse')->getJson('/api/vehicles')->assertStatus(429);
+
+        // 2. Default limits allow live-room fallback polling (80 polls) and 8-photo multi-chunk uploads without 429
+        config(['drivehub.api_rate_per_minute' => 240, 'drivehub.upload_rate_per_minute' => 600]);
+        for ($i = 0; $i < 80; $i++) {
+            $this->as('user-mehmet')->getJson('/api/auctions')->assertOk();
+        }
+
+        $chunk = base64_encode(str_repeat('X', 256));
+        foreach (['front', 'front-right', 'right', 'rear-right', 'rear', 'rear-left', 'left', 'front-left'] as $angle) {
+            $init = $this->as('user-kemal')->postJson('/api/uploads/init', [
+                'vehicleId' => 'veh-golf',
+                'angle' => $angle,
+                'fileName' => "{$angle}.jpg",
+                'totalBytes' => 512,
+                'totalChunks' => 2,
+            ])->assertCreated()->json();
+
+            $this->as('user-kemal')->patchJson("/api/uploads/{$init['uploadId']}/chunk", ['chunkIndex' => 0, 'dataBase64' => $chunk])->assertOk();
+            $this->as('user-kemal')->patchJson("/api/uploads/{$init['uploadId']}/chunk", ['chunkIndex' => 1, 'dataBase64' => $chunk])->assertOk();
+            $this->as('user-kemal')->postJson("/api/uploads/{$init['uploadId']}/complete")->assertCreated();
+        }
     }
 }

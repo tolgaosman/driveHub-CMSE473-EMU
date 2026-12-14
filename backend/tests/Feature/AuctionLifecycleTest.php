@@ -4,9 +4,11 @@ namespace Tests\Feature;
 
 use App\Events\AuctionUpdatedEvent;
 use App\Models\Auction;
+use App\Models\AuditLog;
 use App\Models\Bid;
 use App\Models\Notification;
 use App\Models\OutboundEmail;
+use App\Models\Sale;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Services\AtomicAuctionService;
@@ -153,5 +155,50 @@ class AuctionLifecycleTest extends TestCase
         $this->as('user-selim')->postJson("/api/notifications/{$list['notifications'][0]['id']}/read")->assertStatus(404);
         $this->as('user-mehmet')->postJson('/api/notifications/read-all')->assertOk();
         $this->as('user-mehmet')->getJson('/api/notifications')->assertJsonPath('unreadCount', 0);
+    }
+
+    public function test_sold_vehicles_are_archived_after_90_days_without_breaking_reports(): void
+    {
+        $makeSold = function (string $suffix, int $daysAgo): string {
+            $soldAt = Carbon::now()->subDays($daysAgo);
+            $vehId = "veh-arch-{$suffix}";
+            $aucId = "auc-arch-{$suffix}";
+
+            Vehicle::create([
+                'id' => $vehId, 'tenant_id' => 'tenant-lefkosa', 'vin' => sprintf('WBA8E9C50GK99%04d', $daysAgo),
+                'make' => 'BMW', 'model' => '320d', 'year' => 2018, 'mileage_km' => 90000, 'status' => 'SOLD',
+            ]);
+            Auction::create([
+                'id' => $aucId, 'tenant_id' => 'tenant-lefkosa', 'vehicle_id' => $vehId,
+                'start_price' => 11000, 'reserve_price' => 11500, 'reserve_met' => true, 'highest_bid' => 12000,
+                'highest_bidder_tenant_id' => 'tenant-girne', 'highest_bidder_alias' => 'Girne Motors',
+                'starts_at' => $soldAt->copy()->subMinutes(20), 'ends_at' => $soldAt, 'status' => 'SOLD',
+            ]);
+            Sale::create([
+                'id' => "sale-arch-{$suffix}", 'auction_id' => $aucId, 'winning_tenant_name' => 'Girne Motors',
+                'final_price' => 12000, 'sold_at' => $soldAt, 'certificate_hash' => 'SHA256-TEST-'.$suffix,
+            ]);
+
+            return $vehId;
+        };
+
+        $staySoldId = $makeSold('89d', 89);
+        $archiveId = $makeSold('91d', 91);
+
+        $beforeReport = $this->as('user-admin')->getJson('/api/reports/summary')->assertOk()->json('kpis');
+
+        $this->artisan('vehicles:archive-sold')->assertSuccessful();
+        $this->assertSame('SOLD', Vehicle::findOrFail($staySoldId)->status);
+        $this->assertSame('ARCHIVED', Vehicle::findOrFail($archiveId)->status);
+        $this->assertSame('SOLD', Vehicle::findOrFail('veh-cx5')->status);
+        $this->assertSame(1, AuditLog::where('action', 'VEHICLE_ARCHIVED')->count());
+
+        // Idempotent second run must not create duplicate audit entries or affect anything else
+        $this->artisan('vehicles:archive-sold')->assertSuccessful();
+        $this->assertSame(1, AuditLog::where('action', 'VEHICLE_ARCHIVED')->count());
+
+        $afterReport = $this->as('user-admin')->getJson('/api/reports/summary')->assertOk()->json('kpis');
+        $this->assertSame($beforeReport['vehiclesSold'], $afterReport['vehiclesSold']);
+        $this->assertSame($beforeReport['salesVolumeGbp'], $afterReport['salesVolumeGbp']);
     }
 }

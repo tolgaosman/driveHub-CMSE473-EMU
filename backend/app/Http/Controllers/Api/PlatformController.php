@@ -14,6 +14,7 @@ use App\Models\User;
 use App\Models\Vehicle;
 use App\Services\AtomicAuctionService;
 use App\Services\BackupService;
+use App\Services\DemoResetService;
 use App\Services\InvitationService;
 use App\Services\ReportService;
 use App\Services\JwtService;
@@ -21,7 +22,6 @@ use App\Services\RefreshTokenService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Str;
 
 class PlatformController extends Controller
@@ -298,13 +298,16 @@ class PlatformController extends Controller
         return response()->json(['status' => $status]);
     }
 
-    public function demoReset(Request $request, JwtService $jwt, RefreshTokenService $refreshTokens): JsonResponse
-    {
+    public function demoReset(
+        Request $request,
+        DemoResetService $demoReset,
+        JwtService $jwt,
+        RefreshTokenService $refreshTokens
+    ): JsonResponse {
         /** @var User $actor */
         $actor = $request->attributes->get('auth_user');
 
-        Artisan::call('migrate:fresh', ['--force' => true]);
-        Artisan::call('db:seed', ['--force' => true]);
+        $demoReset->reset();
 
         // The reset wiped every session, so hand the administrator a fresh one
         $admin = User::with('tenant')->find($actor->id) ?? User::with('tenant')->findOrFail('user-admin');

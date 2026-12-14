@@ -57,6 +57,14 @@ interface ToastMessage {
   tone: 'info' | 'success' | 'warning' | 'danger';
 }
 
+export interface TwoFactorChallenge {
+  requiresTwoFactor: true;
+  setupRequired: boolean;
+  challengeToken: string;
+  secret?: string;
+  otpauthUrl?: string;
+}
+
 interface AppContextValue {
   user: User | null;
   token: string | null;
@@ -75,7 +83,8 @@ interface AppContextValue {
   setLang: (l: Lang) => void;
   setCurrency: (c: Currency) => void;
   switchPersona: (userId: string, targetRoute?: RouteId) => Promise<void>;
-  loginWithCredentials: (email: string, password: string) => Promise<void>;
+  loginWithCredentials: (email: string, password: string) => Promise<TwoFactorChallenge | null>;
+  completeTwoFactorLogin: (challengeToken: string, code: string) => Promise<void>;
   logout: () => void;
   pushToast: (title: string, detail?: string, tone?: ToastMessage['tone']) => void;
   dismissToast: (id: string) => void;
@@ -189,10 +198,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const loginWithCredentials = useCallback(
-    async (email: string, password: string) => {
-      const res = await apiFetch<Session>('/api/auth/login', {
+    async (email: string, password: string): Promise<TwoFactorChallenge | null> => {
+      const res = await apiFetch<Session | TwoFactorChallenge>('/api/auth/login', {
         method: 'POST',
         body: { email, password },
+      });
+      if ('requiresTwoFactor' in res && res.requiresTwoFactor) {
+        return res;
+      }
+      const session = res as Session;
+      writeSession({ token: session.token, refreshToken: session.refreshToken, user: session.user });
+      if (session.user.role === 'DEALER') setRoute('live-room');
+      else if (session.user.role === 'INSPECTOR') setRoute('inspector');
+      else if (session.user.role === 'PLATFORM_ADMIN') setRoute('admin');
+      else setRoute('inventory');
+      bumpDataVersion();
+      pushToast(`Welcome back, ${session.user.fullName}`, session.user.tenantName, 'success');
+      return null;
+    },
+    [bumpDataVersion, pushToast, setRoute]
+  );
+
+  const completeTwoFactorLogin = useCallback(
+    async (challengeToken: string, code: string) => {
+      const res = await apiFetch<Session>('/api/auth/login/2fa', {
+        method: 'POST',
+        body: { challengeToken, code },
       });
       writeSession({ token: res.token, refreshToken: res.refreshToken, user: res.user });
       if (res.user.role === 'DEALER') setRoute('live-room');
@@ -237,6 +268,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setCurrency,
         switchPersona,
         loginWithCredentials,
+        completeTwoFactorLogin,
         logout,
         pushToast,
         dismissToast,

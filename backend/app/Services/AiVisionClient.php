@@ -59,4 +59,34 @@ class AiVisionClient
             'annotatedImageBase64' => null,
         ];
     }
+
+    /**
+     * REQ-4.7: Apply face & license-plate Gaussian blur to an uploaded original photo before storage.
+     * Returns null when the AI node is offline or cannot decode the payload so uploads are never lost.
+     *
+     * @return ?array{bytes: string, blurredRegions: int}
+     */
+    public function blurPhoto(string $rawBytes, string $filename = 'photo.jpg'): ?array
+    {
+        try {
+            $response = Http::timeout(4)
+                ->attach('file', $rawBytes, $filename ?: 'photo.jpg')
+                ->post($this->baseUrl().'/v1/blur');
+
+            if ($response->successful()) {
+                $encoded = (string) ($response->json('blurredImageBase64') ?? '');
+                $decoded = $encoded !== '' ? base64_decode($encoded, true) : false;
+                if ($decoded !== false && $decoded !== '') {
+                    return [
+                        'bytes' => $decoded,
+                        'blurredRegions' => (int) ($response->json('blurredRegions') ?? 0),
+                    ];
+                }
+            }
+        } catch (\Throwable) {
+            // Fall through so an offline AI node never causes upload data loss
+        }
+
+        return null;
+    }
 }

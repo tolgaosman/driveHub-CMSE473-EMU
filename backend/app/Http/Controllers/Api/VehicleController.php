@@ -296,8 +296,8 @@ class VehicleController extends Controller
             return response()->json(['error' => 'Vehicle not found in tenant'], 404);
         }
 
-        if (in_array($vehicle->status, ['IN_AUCTION', 'SOLD'], true)) {
-            return response()->json(['error' => 'A vehicle that is listed or sold cannot be inspected again.'], 409);
+        if (in_array($vehicle->status, ['IN_AUCTION', 'SOLD', 'ARCHIVED'], true)) {
+            return response()->json(['error' => 'A vehicle that is listed, sold, or archived cannot be inspected again.'], 409);
         }
 
         $checklist = Inspection::normalizeChecklist($data['checklist']);

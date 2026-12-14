@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\AuditLog;
 use App\Models\Vehicle;
+use App\Services\DemoResetService;
 use App\Services\VinDecoderService;
 use Illuminate\Console\Command;
 
@@ -15,6 +16,12 @@ class VinRedecode extends Command
 
     public function handle(VinDecoderService $decoder): int
     {
+        if (DemoResetService::isResetting()) {
+            $this->info('Skipped vin:redecode while demo reset is in progress.');
+
+            return self::SUCCESS;
+        }
+
         $resolved = 0;
         foreach (Vehicle::where('decode_status', 'MANUAL_PENDING')->orderBy('updated_at')->limit(50)->get() as $vehicle) {
             $decoded = $decoder->decode($vehicle->vin);

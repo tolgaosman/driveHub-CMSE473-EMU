@@ -7,6 +7,7 @@ use App\Models\AuditLog;
 use App\Models\User;
 use App\Services\JwtService;
 use App\Services\RefreshTokenService;
+use App\Services\TotpService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -15,7 +16,13 @@ use Illuminate\Support\Str;
 
 class AuthController extends Controller
 {
-    public function __construct(private JwtService $jwt, private RefreshTokenService $refreshTokens) {}
+    private const TWO_FACTOR_ROLES = ['GALLERY_MANAGER', 'PLATFORM_ADMIN'];
+
+    public function __construct(
+        private JwtService $jwt,
+        private RefreshTokenService $refreshTokens,
+        private TotpService $totp
+    ) {}
 
     private function sessionPayload(User $user, ?string $refreshToken = null): array
     {
@@ -72,6 +79,27 @@ class AuthController extends Controller
 
         if (! $user->tenant?->is_active) {
             return response()->json(['error' => 'This gallery account is suspended.'], 403);
+        }
+
+        // REQ-1.6 / B004: enforce second factor at login for managers and platform admins outside demo mode
+        if (! config('drivehub.demo_mode') && in_array($user->role, self::TWO_FACTOR_ROLES, true)) {
+            $setupRequired = $user->two_factor_confirmed_at === null;
+            if (! $user->two_factor_secret) {
+                $user->two_factor_secret = $this->totp->generateSecret();
+                $user->save();
+            }
+
+            $payload = [
+                'requiresTwoFactor' => true,
+                'setupRequired' => $setupRequired,
+                'challengeToken' => $this->jwt->signTwoFactorChallenge($user),
+            ];
+            if ($setupRequired) {
+                $payload['secret'] = $user->two_factor_secret;
+                $payload['otpauthUrl'] = $this->totp->otpauthUri($user->email, $user->two_factor_secret);
+            }
+
+            return response()->json($payload);
         }
 
         AuditLog::create([
@@ -132,6 +160,101 @@ class AuthController extends Controller
         return response()->json($this->sessionPayload($user));
     }
 
+    /** REQ-1.6 / B004: complete second-factor login and issue access + refresh tokens */
+    public function completeTwoFactorLogin(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'challengeToken' => ['required', 'string'],
+            'code' => ['required', 'string', 'size:6'],
+        ]);
+
+        $claims = $this->jwt->verify($data['challengeToken']);
+        if (! $claims || ($claims['purpose'] ?? null) !== '2fa_challenge' || empty($claims['sub'])) {
+            return response()->json(['error' => 'Two-factor challenge expired. Sign in again.'], 401);
+        }
+
+        $user = User::with('tenant')->where('id', $claims['sub'])->where('is_active', true)->first();
+        if (! $user || ! $user->tenant?->is_active) {
+            return response()->json(['error' => 'Account unavailable.'], 403);
+        }
+
+        if (! $this->totp->verifyForUser($user, $data['code'])) {
+            return response()->json([
+                'verified' => false,
+                'error' => 'Invalid 2FA verification code.',
+            ], 422);
+        }
+
+        if ($user->two_factor_confirmed_at === null) {
+            $user->two_factor_enabled = true;
+            $user->two_factor_confirmed_at = now();
+            $user->save();
+            AuditLog::record($user, 'TWO_FACTOR_ENABLED', $user->email, 'Enrolled RFC 6238 TOTP authenticator.');
+        }
+
+        AuditLog::create([
+            'id' => 'aud-'.Str::lower(Str::random(8)),
+            'tenant_id' => $user->tenant_id,
+            'actor_name' => $user->full_name,
+            'actor_role' => $user->role,
+            'action' => 'USER_LOGIN',
+            'resource' => "JWT({$user->role})",
+            'severity' => 'INFO',
+            'details' => "Authenticated into {$user->tenant?->name} with RFC 6238 2FA.",
+        ]);
+
+        return response()->json($this->sessionPayload($user));
+    }
+
+    /** REQ-1.6: issue or rotate a per-user Base32 TOTP secret and otpauth URI for setup */
+    public function setup2fa(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->attributes->get('auth_user');
+        $reset = filter_var($request->input('reset', false), FILTER_VALIDATE_BOOLEAN);
+
+        if ($reset || ! $user->two_factor_secret) {
+            $user->two_factor_secret = $this->totp->generateSecret();
+            $user->two_factor_confirmed_at = null;
+            $user->save();
+        }
+
+        return response()->json([
+            'secret' => $user->two_factor_secret,
+            'otpauthUrl' => $this->totp->otpauthUri($user->email, $user->two_factor_secret),
+            'confirmed' => $user->two_factor_confirmed_at !== null,
+        ]);
+    }
+
+    /** REQ-1.6: confirm authenticator enrollment using a live 6-digit TOTP code */
+    public function confirm2fa(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->attributes->get('auth_user');
+        $data = $request->validate([
+            'code' => ['required', 'string', 'size:6'],
+        ]);
+
+        if (! $this->totp->verifyForUser($user, $data['code'])) {
+            return response()->json([
+                'verified' => false,
+                'error' => 'Invalid 2FA verification code.',
+            ], 422);
+        }
+
+        $user->two_factor_enabled = true;
+        $user->two_factor_confirmed_at = now();
+        $user->save();
+
+        AuditLog::record($user, 'TWO_FACTOR_ENABLED', $user->email, 'Confirmed RFC 6238 TOTP authenticator.');
+
+        return response()->json([
+            'verified' => true,
+            'twoFactorEnabled' => true,
+            'confirmedAt' => $user->two_factor_confirmed_at->toISOString(),
+        ]);
+    }
+
     /** REQ-1.6: 6-digit TOTP 2FA verification for Managers and Platform Admins */
     public function verify2fa(Request $request): JsonResponse
     {
@@ -141,17 +264,7 @@ class AuthController extends Controller
             'code' => ['required', 'string', 'size:6'],
         ]);
 
-        // Accept current RFC 6238 30-second window TOTP or demo code "473017"
-        $step = (int) floor(time() / 30);
-        $hash = hash_hmac('sha1', pack('N*', 0).pack('N*', $step), $user->id.':drivehub-totp', true);
-        $offset = ord($hash[19]) & 0x0F;
-        $bin = ((ord($hash[$offset]) & 0x7F) << 24)
-            | ((ord($hash[$offset + 1]) & 0xFF) << 16)
-            | ((ord($hash[$offset + 2]) & 0xFF) << 8)
-            | (ord($hash[$offset + 3]) & 0xFF);
-        $expectedTotp = str_pad((string) ($bin % 1000000), 6, '0', STR_PAD_LEFT);
-
-        if (! hash_equals($expectedTotp, $data['code']) && ! hash_equals('473017', $data['code'])) {
+        if (! $this->totp->verifyForUser($user, $data['code'])) {
             return response()->json([
                 'verified' => false,
                 'error' => 'Invalid 2FA verification code.',

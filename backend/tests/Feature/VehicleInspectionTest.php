@@ -126,4 +126,50 @@ class VehicleInspectionTest extends TestCase
         $this->assertSame('OK', $inspection['checklist']['documents']['status']);
         $this->assertSame($inspection['id'], MediaAsset::where('kind', 'ANNOTATED')->first()->inspection_id);
     }
+
+    public function test_original_upload_is_privacy_blurred_when_ai_online_and_preserved_when_offline(): void
+    {
+        $rawBytes = str_repeat('R', 512);
+        $blurredBytes = str_repeat('B', 384);
+
+        // 1. AI service online (first call) -> blurred bytes stored; 2. AI service offline (second call) -> raw bytes preserved
+        Http::fake([
+            '*/v1/blur' => Http::sequence()
+                ->push([
+                    'blurredRegions' => 2,
+                    'blurredImageBase64' => base64_encode($blurredBytes),
+                ], 200)
+                ->push(['detail' => 'offline'], 503),
+        ]);
+
+        $initOnline = $this->as('user-kemal')->postJson('/api/uploads/init', [
+            'vehicleId' => 'veh-golf', 'angle' => 'front', 'fileName' => 'front.jpg',
+            'totalBytes' => strlen($rawBytes), 'totalChunks' => 1,
+        ])->assertCreated()->json();
+        $this->as('user-kemal')->patchJson("/api/uploads/{$initOnline['uploadId']}/chunk", [
+            'chunkIndex' => 0, 'dataBase64' => base64_encode($rawBytes),
+        ])->assertOk();
+        $onlineAsset = $this->as('user-kemal')->postJson("/api/uploads/{$initOnline['uploadId']}/complete")
+            ->assertCreated()->json('asset');
+
+        $this->assertSame(strlen($blurredBytes), $onlineAsset['sizeBytes']);
+        $this->assertSame(hash('sha256', $blurredBytes), $onlineAsset['sha256']);
+        $this->assertTrue($onlineAsset['metadata']['privacyBlurred']);
+        $this->assertSame($blurredBytes, Storage::disk('local')->get(MediaAsset::findOrFail($onlineAsset['id'])->storage_key));
+
+        // 2. AI service offline: upload is preserved without data loss
+        $initOffline = $this->as('user-kemal')->postJson('/api/uploads/init', [
+            'vehicleId' => 'veh-golf', 'angle' => 'rear', 'fileName' => 'rear.jpg',
+            'totalBytes' => strlen($rawBytes), 'totalChunks' => 1,
+        ])->assertCreated()->json();
+        $this->as('user-kemal')->patchJson("/api/uploads/{$initOffline['uploadId']}/chunk", [
+            'chunkIndex' => 0, 'dataBase64' => base64_encode($rawBytes),
+        ])->assertOk();
+        $offlineAsset = $this->as('user-kemal')->postJson("/api/uploads/{$initOffline['uploadId']}/complete")
+            ->assertCreated()->json('asset');
+
+        $this->assertSame(strlen($rawBytes), $offlineAsset['sizeBytes']);
+        $this->assertSame(hash('sha256', $rawBytes), $offlineAsset['sha256']);
+        $this->assertFalse($offlineAsset['metadata']['privacyBlurred']);
+    }
 }

@@ -11,11 +11,10 @@ DriveHub is a multi-tenant B2B vehicle inspection, computer-vision damage valuat
 
 | Directory | Stack | Responsibility |
 |---|---|---|
-| `frontend/` | **Next.js 15 (App Router)**, React 19, TypeScript, Tailwind CSS, Framer Motion | Multi-role web platform (`/`, `/inventory`, `/live-room`, `/schedule`, `/inspector`, `/reports`, `/admin`), 8-angle interactive `VehicleStage`, dual-transport live auction room, direct A4 PDF export |
-| `backend/` | **Laravel 13 (PHP 8.4)**, Eloquent ORM, SQLite / PostgreSQL (TimescaleDB) | Multi-tenant RBAC + JWT + RFC 6238 2FA TOTP, `AtomicAuctionService` (`lockForUpdate()` bid sequencer + `+30 s` anti-sniping), resumable chunked uploads (`upload_sessions` -> `media_assets`), NHTSA vPIC + `vin_caches`, `AiVisionClient` |
-| `ai-service/` | **Python 3.12**, FastAPI / Uvicorn, Ultralytics **YOLOv8**, **OpenCV**, PyTorch | Standalone CV microservice (`:8001`): image quality gate (`REQ-3.4`), GDPR face & license-plate Gaussian blur (`REQ-4.7`), exterior dent/scratch detection (`<= 4.0 s`), dynamic valuation (`/v1/valuate`) |
-| `mobile/` | **React Native (Expo 52)**, TypeScript, `AsyncStorage`, `react-native-svg` | Cross-platform iOS/Android Field Inspector app (`<= 3` screens, `>= 44 px` touch targets, offline yard queue + resumable chunk sync) |
-| `shared/` | TypeScript | Shared domain contracts, ISO 3779 VIN validator, valuation model |
+| `frontend/` | **Next.js 15 (App Router)**, React 19, TypeScript, Tailwind CSS, Framer Motion | Multi-role web platform (`/`, `/inventory`, `/live-room`, `/schedule`, `/inspector`, `/reports`, `/team`, `/admin`), shared domain contracts (`src/shared/`), 8-angle interactive `VehicleStage`, Reverb WebSocket + polling live auction room, direct A4 PDF export |
+| `backend/` | **Laravel 13 (PHP 8.4)**, Eloquent ORM, **Laravel Reverb**, SQLite (WAL) | Multi-tenant RBAC + JWT + RFC 6238 2FA TOTP, `AtomicAuctionService` (`lockForUpdate()` bid sequencer + `+30 s` anti-sniping), Reverb WebSocket broadcaster (`:8080`), scheduler (`auctions:tick`, `vehicles:archive-sold`, `drivehub:backup`, `vin:redecode`), resumable signed chunked uploads, NHTSA vPIC + `vin_caches`, `AiVisionClient` |
+| `ai-service/` | **Python 3.12**, FastAPI / Uvicorn, Ultralytics **YOLOv8**, **OpenCV**, PyTorch | Standalone CV microservice (`:8001`): image quality gate (`REQ-3.4`), GDPR face & license-plate Gaussian blur (`/v1/blur` & `/v1/inspect`, `REQ-4.7`), exterior damage detection (`<= 4.0 s`), dynamic valuation (`/v1/valuate`) |
+| `mobile/` | **React Native (Expo 52)**, TypeScript, `AsyncStorage`, `react-native-svg` | Cross-platform iOS/Android Field Inspector app (`<= 3` screens, `>= 44 px` touch targets, offline yard queue + resumable signed chunk sync) |
 | `tests/load/` | **Python + Locust** | Headless multi-dealer load test (`locustfile.py`) and automated live benchmark suite (`run_benchmarks.py`) |
 | `scripts/` | PowerShell | One-command localhost startup (`start-all.ps1`) and cleanup (`stop-all.ps1`) |
 | `documents/` | Markdown, DOCX, PDF, PPTX | SRS, PPM, diagrams, `DriveHub_Final_Report_Gr17.docx`, `WP4_Benchmark_and_Test_Report.md`, `USER_GUIDE_TR_EN.md` |
@@ -29,10 +28,12 @@ DriveHub is a multi-tenant B2B vehicle inspection, computer-vision damage valuat
 ```
 Opens:
 - **Web App:** `http://localhost:3000`
-- **Laravel API:** `http://127.0.0.1:8000/api/health`
+- **Laravel API:** `http://127.0.0.1:8000/api/health` (localhost only; run `start-all.ps1 -Lan` to let a phone on the same network reach it)
+- **Laravel Reverb WebSocket:** `ws://127.0.0.1:8080`
+- **Laravel Scheduler:** background `php artisan schedule:work` (`auctions:tick`, `vehicles:archive-sold`, `drivehub:backup`, `vin:redecode`)
 - **Python AI Vision Service:** `http://127.0.0.1:8001/health`
 
-To stop all local ports (`:3000`, `:8000`, `:8001`):
+To stop all local services (`:3000`, `:8000`, `:8001`, `:8080`, scheduler):
 ```powershell
 .\scripts\stop-all.ps1
 ```

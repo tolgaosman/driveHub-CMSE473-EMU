@@ -11,44 +11,47 @@ use App\Http\Controllers\Api\VehicleController;
 use Illuminate\Support\Facades\Route;
 
 // Public health, OpenAPI & Auth routes
-Route::get('/health', [PlatformController::class, 'health']);
-Route::get('/openapi.json', [PlatformController::class, 'openApi']);
-Route::get('/demo/accounts', [AuthController::class, 'demoAccounts'])->middleware('demo');
+Route::get('/health', [PlatformController::class, 'health'])->middleware('throttle:api');
+Route::get('/openapi.json', [PlatformController::class, 'openApi'])->middleware('throttle:api');
+Route::get('/demo/accounts', [AuthController::class, 'demoAccounts'])->middleware(['demo', 'throttle:api']);
 
 Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:login');
-Route::post('/auth/demo-switch', [AuthController::class, 'demoSwitch'])->middleware('demo');
+Route::post('/auth/login/2fa', [AuthController::class, 'completeTwoFactorLogin'])->middleware('throttle:login');
+Route::post('/auth/demo-switch', [AuthController::class, 'demoSwitch'])->middleware(['demo', 'throttle:api']);
 Route::post('/auth/refresh', [AuthController::class, 'refresh'])->middleware('throttle:60,1');
-Route::post('/auth/logout', [AuthController::class, 'logout']);
+Route::post('/auth/logout', [AuthController::class, 'logout'])->middleware('throttle:api');
 Route::post('/auth/forgot-password', [AccountController::class, 'forgotPassword'])->middleware('throttle:login');
 Route::post('/auth/reset-password', [AccountController::class, 'resetPassword'])->middleware('throttle:10,1');
 Route::get('/auth/invitation', [AccountController::class, 'showInvitation'])->middleware('throttle:30,1');
 Route::post('/auth/accept-invitation', [AccountController::class, 'acceptInvitation'])->middleware('throttle:10,1');
-Route::get('/exchange-rate', [PlatformController::class, 'exchangeRate']);
+Route::get('/exchange-rate', [PlatformController::class, 'exchangeRate'])->middleware('throttle:api');
 
 // Signed chunk upload: the expiring signature stands in for the session token (NFR-SEC6)
 Route::put('/uploads/{id}/chunks/{index}', [UploadController::class, 'putChunk'])
     ->whereNumber('index')
-    ->middleware('signed:relative')
+    ->middleware(['signed:relative', 'throttle:uploads'])
     ->name('uploads.chunk');
 
 // Protected JWT Multi-Tenant Routes
 Route::middleware(['jwt'])->group(function () {
-    Route::post('/auth/verify-2fa', [AuthController::class, 'verify2fa'])
-        ->middleware('role:GALLERY_MANAGER,PLATFORM_ADMIN');
+    // Resumable Multipart Chunked Upload + Live Python AI Photo Analysis (dedicated high bucket)
+    Route::middleware(['throttle:uploads', 'role:INSPECTOR,GALLERY_MANAGER,PLATFORM_ADMIN'])->group(function () {
+        Route::post('/uploads/init', [UploadController::class, 'init']);
+        Route::patch('/uploads/{id}/chunk', [UploadController::class, 'uploadChunk']);
+        Route::get('/uploads/{id}/status', [UploadController::class, 'status']);
+        Route::post('/uploads/{id}/complete', [UploadController::class, 'complete']);
+        Route::post('/inspections/analyze-photo', [UploadController::class, 'analyzePhoto']);
+    });
 
-    Route::get('/vin/{vin}', [VehicleController::class, 'decodeVin']);
+    Route::middleware(['throttle:api'])->group(function () {
+        Route::post('/auth/verify-2fa', [AuthController::class, 'verify2fa'])
+            ->middleware('role:GALLERY_MANAGER,PLATFORM_ADMIN');
+        Route::post('/auth/2fa/setup', [AuthController::class, 'setup2fa'])
+            ->middleware('role:GALLERY_MANAGER,PLATFORM_ADMIN');
+        Route::post('/auth/2fa/confirm', [AuthController::class, 'confirm2fa'])
+            ->middleware('role:GALLERY_MANAGER,PLATFORM_ADMIN');
 
-    // Resumable Multipart Chunked Upload + Live Python AI Photo Analysis
-    Route::post('/uploads/init', [UploadController::class, 'init'])
-        ->middleware('role:INSPECTOR,GALLERY_MANAGER,PLATFORM_ADMIN');
-    Route::patch('/uploads/{id}/chunk', [UploadController::class, 'uploadChunk'])
-        ->middleware('role:INSPECTOR,GALLERY_MANAGER,PLATFORM_ADMIN');
-    Route::get('/uploads/{id}/status', [UploadController::class, 'status'])
-        ->middleware('role:INSPECTOR,GALLERY_MANAGER,PLATFORM_ADMIN');
-    Route::post('/uploads/{id}/complete', [UploadController::class, 'complete'])
-        ->middleware('role:INSPECTOR,GALLERY_MANAGER,PLATFORM_ADMIN');
-    Route::post('/inspections/analyze-photo', [UploadController::class, 'analyzePhoto'])
-        ->middleware('role:INSPECTOR,GALLERY_MANAGER,PLATFORM_ADMIN');
+        Route::get('/vin/{vin}', [VehicleController::class, 'decodeVin']);
 
     Route::get('/vehicles', [VehicleController::class, 'index']);
     Route::get('/vehicles/{id}', [VehicleController::class, 'show']);
@@ -116,6 +119,7 @@ Route::middleware(['jwt'])->group(function () {
         Route::post('/demo/close-now', [PlatformController::class, 'demoCloseNow']);
         Route::post('/demo/reset', [PlatformController::class, 'demoReset'])
             ->middleware('role:PLATFORM_ADMIN');
+    });
     });
 });
 

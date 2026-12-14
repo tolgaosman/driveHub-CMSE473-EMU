@@ -179,3 +179,13 @@ def test_valuation_recalculates_without_false_positives() -> None:
         },
     ).json()
     assert res_fp["suggestedPrice"] > res_with["suggestedPrice"]
+
+
+def test_blur_endpoint_returns_privacy_blurred_jpeg() -> None:
+    jpg = _make_sample_car_jpeg(dark=False)
+    res = client.post("/v1/blur", files={"file": ("front.jpg", jpg, "image/jpeg")})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["blurredRegions"] >= 1
+    assert isinstance(body["blurredImageBase64"], str)
+    assert len(body["blurredImageBase64"]) > 100

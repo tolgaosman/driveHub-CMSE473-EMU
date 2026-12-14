@@ -2,8 +2,10 @@
 
 namespace App\Providers;
 
+use App\Database\SafeSQLiteConnection;
 use App\Models\OutboundEmail;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Database\Connection;
 use Illuminate\Http\Request;
 use Illuminate\Mail\Events\MessageSent;
 use Illuminate\Support\Facades\Event;
@@ -18,7 +20,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        Connection::resolverFor('sqlite', fn ($connection, $database, $prefix, $config) => new SafeSQLiteConnection(
+            $connection, $database, $prefix, $config
+        ));
     }
 
     /**
@@ -49,6 +53,17 @@ class AppServiceProvider extends ServiceProvider
 
         RateLimiter::for('bids', fn (Request $request) => Limit::perMinute((int) config('drivehub.bid_rate_per_minute', 60))
             ->by($request->attributes->get('auth_user')?->id ?? $request->ip()));
+
+        // NFR-SEC5: general per-user/IP API cap generous enough for live-room fallback polling (900 ms)
+        RateLimiter::for('api', fn (Request $request) => Limit::perMinute((int) config('drivehub.api_rate_per_minute', 240))
+            ->by($request->attributes->get('auth_user')?->id ?? $request->ip())
+            ->response(fn () => response()->json([
+                'error' => 'Too many API requests. Please wait a moment before retrying (NFR-SEC5).',
+            ], 429)));
+
+        // Dedicated higher bucket so 8-angle multi-chunk uploads never trigger 429
+        RateLimiter::for('uploads', fn (Request $request) => Limit::perMinute((int) config('drivehub.upload_rate_per_minute', 600))
+            ->by($request->attributes->get('auth_user')?->id ?? ('upload:'.$request->route('id').'|'.$request->ip())));
 
         if (config('database.default') === 'sqlite') {
             try {

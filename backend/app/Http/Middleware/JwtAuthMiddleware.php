@@ -20,7 +20,7 @@ class JwtAuthMiddleware
         }
 
         $claims = $this->jwt->verify(substr($header, 7));
-        if (! $claims || empty($claims['sub'])) {
+        if (! $claims || empty($claims['sub']) || ! empty($claims['purpose'])) {
             return response()->json(['error' => 'Invalid or expired JWT token'], 401);
         }
 

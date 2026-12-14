@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { Role } from '@shared/contracts';
 import { RouteId, useApp } from '@/context/AppContext';
+import { apiFetch } from '@/lib/api';
 import { t } from '@/lib/i18n';
 import { LanguageMenu } from '@/components/ui/LanguageMenu';
 import { NotificationBell } from '@/components/layout/NotificationBell';
@@ -61,6 +62,7 @@ export const Wordmark: React.FC<{ sub?: string }> = ({ sub }) => (
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const {
     user,
+    token,
     route,
     setRoute,
     lang,
@@ -69,9 +71,46 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     logout,
     toasts,
     dismissToast,
+    pushToast,
   } = useApp();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [twoFaModal, setTwoFaModal] = useState<{ secret: string; otpauthUrl: string; confirmed: boolean } | null>(null);
+  const [twoFaCode, setTwoFaCode] = useState('');
+  const [twoFaBusy, setTwoFaBusy] = useState(false);
+
+  const openTwoFaSetup = async () => {
+    if (!token) return;
+    setTwoFaBusy(true);
+    try {
+      const data = await apiFetch<{ secret: string; otpauthUrl: string; confirmed: boolean }>('/api/auth/2fa/setup', {
+        method: 'POST',
+        token,
+      });
+      setTwoFaModal(data);
+      setTwoFaCode('');
+    } catch (err) {
+      pushToast(lang === 'tr' ? '2FA kurulumu açılamadı' : 'Could not load 2FA setup', (err as Error).message, 'danger');
+    } finally {
+      setTwoFaBusy(false);
+    }
+  };
+
+  const confirmTwoFa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token) return;
+    setTwoFaBusy(true);
+    try {
+      await apiFetch('/api/auth/2fa/confirm', { method: 'POST', token, body: { code: twoFaCode.trim() } });
+      pushToast(lang === 'tr' ? '2FA doğrulandı' : '2FA confirmed', 'RFC 6238 TOTP active', 'success');
+      setTwoFaModal(null);
+      setTwoFaCode('');
+    } catch (err) {
+      pushToast(lang === 'tr' ? 'Kod geçersiz' : 'Invalid code', (err as Error).message, 'danger');
+    } finally {
+      setTwoFaBusy(false);
+    }
+  };
 
   const visibleNav = user
     ? NAV_ITEMS.filter((item) => item.roles.includes(user.role))
@@ -142,6 +181,18 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               <div className="truncate text-[13px] font-medium text-[var(--ink-primary)]">{user.fullName}</div>
               <div className="truncate text-[11px] text-[var(--ink-muted)]">{ROLE_LABEL[user.role][lang]}</div>
             </div>
+            {(user.role === 'GALLERY_MANAGER' || user.role === 'PLATFORM_ADMIN') && (
+              <button
+                type="button"
+                onClick={openTwoFaSetup}
+                disabled={twoFaBusy}
+                className="rounded-[var(--r-sm)] p-1.5 text-[var(--ink-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)]"
+                title={lang === 'tr' ? '2FA Authenticator Kurulumu' : '2FA Authenticator Setup'}
+                aria-label={lang === 'tr' ? '2FA Authenticator Kurulumu' : '2FA Authenticator Setup'}
+              >
+                <Shield className="h-4 w-4" />
+              </button>
+            )}
             <button
               type="button"
               onClick={logout}
@@ -254,6 +305,70 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           <div className="mx-auto h-full w-full max-w-[100rem]">{children}</div>
         </main>
       </div>
+
+      {twoFaModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--scrim)] p-4"
+          onClick={() => setTwoFaModal(null)}
+        >
+          <form
+            onSubmit={confirmTwoFa}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md space-y-3 rounded-[var(--r-lg)] border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-5 shadow-[var(--shadow-lg)]"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+                {lang === 'tr' ? '2FA Authenticator Kurulumu (RFC 6238)' : '2FA Authenticator Setup (RFC 6238)'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setTwoFaModal(null)}
+                className="rounded p-1 text-[var(--ink-muted)] hover:bg-[var(--bg-hover)]"
+                aria-label="Close"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="text-xs text-[var(--ink-secondary)]">
+              {lang === 'tr'
+                ? 'Base32 anahtarını veya otpauth bağlantısını Authenticator uygulamanıza ekleyin ve üretilen 6 haneli kodu girin.'
+                : 'Add this Base32 key or otpauth URI to your authenticator app, then enter the 6-digit code to confirm.'}
+            </p>
+            <code className="block break-all rounded-[var(--r-md)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono-num text-xs text-[var(--ink-primary)]">
+              {twoFaModal.secret}
+            </code>
+            <a href={twoFaModal.otpauthUrl} className="block truncate text-[11px] text-[var(--brand)] hover:underline">
+              {twoFaModal.otpauthUrl}
+            </a>
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={6}
+              value={twoFaCode}
+              onChange={(e) => setTwoFaCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              placeholder={lang === 'tr' ? '6 haneli kod' : '6-digit code'}
+              className="w-full rounded-[var(--r-md)] border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 font-mono-num text-sm tracking-[0.25em] text-[var(--ink-primary)]"
+              required
+            />
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setTwoFaModal(null)}
+                className="rounded-[var(--r-md)] border border-[var(--border-strong)] px-3 py-1.5 text-xs text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]"
+              >
+                {lang === 'tr' ? 'Kapat' : 'Cancel'}
+              </button>
+              <button
+                type="submit"
+                disabled={twoFaBusy || twoFaCode.length !== 6}
+                className="rounded-[var(--r-md)] bg-[var(--brand)] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+              >
+                {lang === 'tr' ? 'Doğrula' : 'Confirm'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Sonner-style Toasts (bottom-left, never overlaps top bar or Demo Director) */}
       <div className="no-print pointer-events-none fixed bottom-5 left-5 z-50 flex w-[22rem] max-w-[calc(100vw-2.5rem)] flex-col gap-2 lg:left-[16.5rem]">

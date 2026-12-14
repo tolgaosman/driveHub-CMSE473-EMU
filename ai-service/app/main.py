@@ -2,18 +2,35 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 from contextlib import asynccontextmanager
 from typing import Any
 
+import cv2
+
 from app.vision import (
+    apply_privacy_blur,
     check_image_quality,
     decode_image_bytes,
     detect_exterior_damages,
     get_yolo_model,
     model_version,
 )
+
+
+def blur_image_payload(raw: bytes) -> dict[str, Any]:
+    """Apply GDPR face and license-plate Gaussian blur without drawing damage overlays (REQ-4.7)."""
+    img = decode_image_bytes(raw)
+    blurred, regions = apply_privacy_blur(img)
+    ok, encoded = cv2.imencode(".jpg", blurred, [int(cv2.IMWRITE_JPEG_QUALITY), 88])
+    if not ok:
+        raise ValueError("Unable to encode blurred JPEG.")
+    return {
+        "blurredRegions": regions,
+        "blurredImageBase64": base64.b64encode(encoded.tobytes()).decode("ascii"),
+    }
 
 
 def compute_valuation(payload: dict[str, Any]) -> dict[str, Any]:
@@ -145,6 +162,16 @@ try:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return check_image_quality(img)
 
+    @app.post("/v1/blur")
+    async def blur_photo(file: UploadFile = File(...)) -> dict[str, Any]:
+        raw = await file.read()
+        if len(raw) == 0:
+            raise HTTPException(status_code=400, detail="Empty image upload.")
+        try:
+            return blur_image_payload(raw)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @app.post("/v1/inspect")
     async def inspect_photo(
         file: UploadFile = File(...),
@@ -231,6 +258,17 @@ except ImportError:
                 await _send_json(send, 400, {"detail": str(exc)})
                 return
             await _send_json(send, 200, check_image_quality(img))
+            return
+
+        if method == "POST" and path == "/v1/blur":
+            _, file_bytes = _parse_multipart(hdrs, body)
+            if not file_bytes:
+                await _send_json(send, 400, {"detail": "Empty image upload."})
+                return
+            try:
+                await _send_json(send, 200, blur_image_payload(file_bytes))
+            except ValueError as exc:
+                await _send_json(send, 400, {"detail": str(exc)})
             return
 
         if method == "POST" and path == "/v1/inspect":

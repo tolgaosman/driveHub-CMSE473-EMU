@@ -12,14 +12,17 @@ class User extends Authenticatable
 
     protected $fillable = [
         'id', 'tenant_id', 'full_name', 'email', 'password', 'role',
-        'is_active', 'two_factor_enabled', 'avatar_initials', 'notification_prefs',
+        'is_active', 'two_factor_enabled', 'two_factor_secret', 'two_factor_confirmed_at',
+        'avatar_initials', 'notification_prefs',
     ];
 
-    protected $hidden = ['password', 'remember_token'];
+    protected $hidden = ['password', 'remember_token', 'two_factor_secret'];
 
     protected $casts = [
         'is_active' => 'boolean',
         'two_factor_enabled' => 'boolean',
+        'two_factor_secret' => 'encrypted',
+        'two_factor_confirmed_at' => 'datetime',
         'notification_prefs' => 'array',
     ];
 

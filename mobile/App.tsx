@@ -3,7 +3,7 @@ import { Alert, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, Touchable
 import { StatusBar } from 'expo-status-bar';
 import * as ImagePicker from 'expo-image-picker';
 import Svg, { Rect, Text as SvgText } from 'react-native-svg';
-import { DriveHubMobileClient, Session } from './src/api';
+import { DriveHubMobileClient, Session, TwoFactorChallenge } from './src/api';
 import { useInspection } from './src/useInspection';
 import {
   CHECKLIST_ITEMS,
@@ -27,6 +27,8 @@ export default function App() {
 
   const [email, setEmail] = useState('inspector@gallery-lefkosa.com');
   const [password, setPassword] = useState('');
+  const [twoFactor, setTwoFactor] = useState<TwoFactorChallenge | null>(null);
+  const [totpCode, setTotpCode] = useState('');
   const [offlineMode, setOfflineMode] = useState(false);
   const [busy, setBusy] = useState(false);
   const [price, setPrice] = useState<number | null>(null);
@@ -83,7 +85,23 @@ export default function App() {
     }
   };
 
-  const handleLogin = () => run(async () => setSession(await client.login(apiUrl, email.trim(), password)));
+  const handleLogin = () =>
+    run(async () => {
+      if (twoFactor) {
+        const verified = await client.completeTwoFactorLogin(apiUrl, twoFactor.challengeToken, totpCode.trim());
+        setTwoFactor(null);
+        setTotpCode('');
+        setSession(verified);
+        return;
+      }
+      const res = await client.login(apiUrl, email.trim(), password);
+      if ('requiresTwoFactor' in res) {
+        setTwoFactor(res);
+        setTotpCode('');
+        return;
+      }
+      setSession(res);
+    });
 
   const handleLogout = () => run(async () => {
     await client.logout();
@@ -221,14 +239,38 @@ export default function App() {
 
         {!session ? (
           <View style={styles.card}>
-            <Text style={styles.label}>API Endpoint</Text>
-            <TextInput style={styles.input} value={apiUrl} onChangeText={setApiUrl} autoCapitalize="none" />
-            <Text style={styles.label}>Inspector Email</Text>
-            <TextInput style={styles.input} value={email} onChangeText={setEmail} autoCapitalize="none" />
-            <Text style={styles.label}>Password</Text>
-            <TextInput style={styles.input} value={password} onChangeText={setPassword} secureTextEntry />
+            {!twoFactor ? (
+              <>
+                <Text style={styles.label}>API Endpoint</Text>
+                <TextInput style={styles.input} value={apiUrl} onChangeText={setApiUrl} autoCapitalize="none" />
+                <Text style={styles.label}>Inspector Email</Text>
+                <TextInput style={styles.input} value={email} onChangeText={setEmail} autoCapitalize="none" />
+                <Text style={styles.label}>Password</Text>
+                <TextInput style={styles.input} value={password} onChangeText={setPassword} secureTextEntry />
+              </>
+            ) : (
+              <>
+                <Text style={styles.sectionTitle}>Two-factor verification (RFC 6238)</Text>
+                {twoFactor.setupRequired && twoFactor.secret && (
+                  <Text style={styles.helper}>Authenticator Base32 key: {twoFactor.secret}</Text>
+                )}
+                <Text style={styles.label}>6-digit code</Text>
+                <TextInput
+                  style={styles.input}
+                  value={totpCode}
+                  onChangeText={(v) => setTotpCode(v.replace(/\D/g, '').slice(0, 6))}
+                  keyboardType="numeric"
+                  maxLength={6}
+                />
+                <TouchableOpacity style={styles.secondaryBtn} onPress={() => setTwoFactor(null)}>
+                  <Text style={styles.secondaryBtnText}>Back to sign-in</Text>
+                </TouchableOpacity>
+              </>
+            )}
             <TouchableOpacity style={styles.primaryBtn} onPress={handleLogin} disabled={busy}>
-              <Text style={styles.primaryBtnText}>{busy ? 'Signing in…' : 'Sign in'}</Text>
+              <Text style={styles.primaryBtnText}>
+                {busy ? 'Signing in…' : twoFactor ? 'Verify 2FA code' : 'Sign in'}
+              </Text>
             </TouchableOpacity>
           </View>
         ) : (

@@ -29,15 +29,33 @@ class JwtService
     public function sign(User $user, ?int $ttlSeconds = null): string
     {
         $ttlSeconds ??= (int) config('drivehub.access_ttl', 900);
-        $header = $this->base64UrlEncode(json_encode(['alg' => 'HS256', 'typ' => 'JWT']));
-        $payload = $this->base64UrlEncode(json_encode([
+
+        return $this->encodePayload([
             'sub' => $user->id,
             'tenant_id' => $user->tenant_id,
             'role' => $user->role,
             'jti' => bin2hex(random_bytes(8)),
             'iat' => time(),
             'exp' => time() + $ttlSeconds,
-        ]));
+        ]);
+    }
+
+    /** Short-lived, single-purpose token used only between password check and 2FA code verification */
+    public function signTwoFactorChallenge(User $user, int $ttlSeconds = 300): string
+    {
+        return $this->encodePayload([
+            'sub' => $user->id,
+            'purpose' => '2fa_challenge',
+            'jti' => bin2hex(random_bytes(8)),
+            'iat' => time(),
+            'exp' => time() + $ttlSeconds,
+        ]);
+    }
+
+    private function encodePayload(array $claims): string
+    {
+        $header = $this->base64UrlEncode(json_encode(['alg' => 'HS256', 'typ' => 'JWT']));
+        $payload = $this->base64UrlEncode(json_encode($claims));
         $signature = $this->base64UrlEncode(
             hash_hmac('sha256', "{$header}.{$payload}", $this->secret(), true)
         );

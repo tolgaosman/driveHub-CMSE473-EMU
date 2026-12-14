@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Services\AuctionLifecycleService;
+use App\Services\DemoResetService;
 use Illuminate\Console\Command;
 
 class AuctionsTick extends Command
@@ -13,6 +14,12 @@ class AuctionsTick extends Command
 
     public function handle(AuctionLifecycleService $lifecycle): int
     {
+        if (DemoResetService::isResetting()) {
+            $this->info('Skipped tick while demo reset is in progress.');
+
+            return self::SUCCESS;
+        }
+
         $result = $lifecycle->tick();
         $this->info("Opened {$result['opened']}, closed {$result['closed']}.");
 

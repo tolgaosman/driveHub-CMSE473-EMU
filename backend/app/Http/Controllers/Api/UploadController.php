@@ -243,9 +243,21 @@ class UploadController extends Controller
             $assembled .= Storage::disk('local')->get("uploads/{$session->id}/chunk_{$i}.part") ?? '';
         }
 
+        // REQ-4.7: Blur faces & license plates before persisting the stored original copy
+        $metadata = is_array($session->metadata) ? $session->metadata : [];
+        $blurred = $this->aiClient->blurPhoto($assembled, $session->filename);
+        if ($blurred !== null) {
+            $storedBytes = $blurred['bytes'];
+            $metadata['privacyBlurred'] = true;
+            $metadata['blurredRegions'] = $blurred['blurredRegions'];
+        } else {
+            $storedBytes = $assembled;
+            $metadata['privacyBlurred'] = false;
+        }
+
         $safeExt = pathinfo($session->filename, PATHINFO_EXTENSION) ?: 'jpg';
         $storageKey = "tenants/{$user->tenant_id}/media/{$session->id}.{$safeExt}";
-        Storage::disk('local')->put($storageKey, $assembled);
+        Storage::disk('local')->put($storageKey, $storedBytes);
         Storage::disk('local')->deleteDirectory("uploads/{$session->id}");
 
         $session->status = 'COMPLETED';
@@ -257,10 +269,10 @@ class UploadController extends Controller
             'vehicle_id' => $session->vehicle_id,
             'storage_key' => $storageKey,
             'angle' => $session->angle,
-            'size_bytes' => strlen($assembled),
+            'size_bytes' => strlen($storedBytes),
             'upload_complete' => true,
-            'sha256' => hash('sha256', $assembled),
-            'metadata' => $session->metadata,
+            'sha256' => hash('sha256', $storedBytes),
+            'metadata' => $metadata ?: null,
         ]);
 
         $assetPayload = $asset->toApiArray();
