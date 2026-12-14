@@ -28,7 +28,7 @@ DriveHub is a multi-tenant B2B vehicle inspection, computer-vision damage valuat
 ```
 Opens:
 - **Web App:** `http://localhost:3000`
-- **Laravel API:** `http://127.0.0.1:8000/api/health` (localhost only; run `start-all.ps1 -Lan` to let a phone on the same network reach it)
+- **Laravel API:** `http://127.0.0.1:8000/api/health` (the start script listens on all interfaces so a phone on the same network can reach it; demo mode allows passwordless sign-in, so use a trusted network only)
 - **Laravel Reverb WebSocket:** `ws://127.0.0.1:8080`
 - **Laravel Scheduler:** background `php artisan schedule:work` (`auctions:tick`, `vehicles:archive-sold`, `drivehub:backup`, `vin:redecode`)
 - **Python AI Vision Service:** `http://127.0.0.1:8001/health`

@@ -169,7 +169,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     apiFetch<{ gbpToTry: number }>('/api/exchange-rate')
       .then((res) => setExchangeRate(res.gbpToTry))
-      .catch(() => {});
+      .catch(() => { });
   }, [dataVersion]);
 
   const switchPersona = useCallback(
@@ -240,7 +240,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const refreshToken = readSession()?.refreshToken;
     if (refreshToken) {
       // REQ-1.7: revoke server-side; the local session is cleared either way
-      apiFetch('/api/auth/logout', { method: 'POST', body: { refreshToken } }).catch(() => {});
+      apiFetch('/api/auth/logout', { method: 'POST', body: { refreshToken } }).catch(() => { });
     }
     writeSession(null);
     setRoute('landing');

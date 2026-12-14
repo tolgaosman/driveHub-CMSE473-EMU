@@ -1,6 +1,3 @@
-# -Lan also exposes the API to the local network so a phone can reach it
-param([switch]$Lan)
-
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 
@@ -24,10 +21,8 @@ if (-not (Test-Path "database\database.sqlite")) {
     New-Item -ItemType File -Path "database\database.sqlite" -Force | Out-Null
 }
 php artisan migrate --seed --force | Out-Null
-# Localhost only by default: demo mode allows passwordless sign-in and data reset
-$apiHost = if ($Lan) { "0.0.0.0" } else { "127.0.0.1" }
-# Camera photos are larger than PHP's 2 MB default upload limit
-Start-Process -FilePath "php" -ArgumentList "-d", "upload_max_filesize=20M", "-d", "post_max_size=25M", "-d", "opcache.enable=1", "-d", "opcache.enable_cli=1", "-S", "${apiHost}:8000", "-t", "public", "public/index.php" -WorkingDirectory "$root\backend" -WindowStyle Hidden
+# Camera photos are larger than PHP's 2 MB default upload limit; bind 0.0.0.0 so a phone on LAN can reach the API
+Start-Process -FilePath "php" -ArgumentList "-d", "upload_max_filesize=20M", "-d", "post_max_size=25M", "-d", "opcache.enable=1", "-d", "opcache.enable_cli=1", "-S", "0.0.0.0:8000", "-t", "public", "public/index.php" -WorkingDirectory "$root\backend" -WindowStyle Hidden
 Start-Process -FilePath "php" -ArgumentList "artisan", "reverb:start" -WorkingDirectory "$root\backend" -WindowStyle Hidden
 Start-Process -FilePath "php" -ArgumentList "artisan", "schedule:work" -WorkingDirectory "$root\backend" -WindowStyle Hidden
 Pop-Location
